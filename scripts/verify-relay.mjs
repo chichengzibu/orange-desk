@@ -118,6 +118,81 @@ check('剩余数据按批次排空', pacedSent.length === 45 && paced.bufferedAm
 check('批次间隔满足信令限流预算', pacedSent[1].at - pacedSent[0].at >= 80)
 paced.release()
 
+// ---------- 中继增强：加密帧路径、音频分块、帧差检测 ----------
+const {
+  downsampleFloat32,
+  float32ToPcm16Base64,
+  pcm16Base64ToFloat32,
+} = await import('../packages/shared/src/utils/relay-audio.ts')
+const { frameHasChanged } = await import('../packages/shared/src/utils/relay-frame-diff.ts')
+const { readFileSync } = await import('node:fs')
+
+const encSent = []
+const encrypted = new RelaySession({
+  signaling: { send: (type, payload) => encSent.push({ type, payload }) },
+  sessionId: 'enc-1',
+  remoteId: 'host-enc',
+  onDataMessage: () => {},
+  onError: () => {},
+})
+encrypted.start(true)
+check('encryptedFrames 声明写入 relay-start', encSent[0]?.type === 'relay-start' && encSent[0]?.payload.encryptedFrames === true)
+encrypted.sendFrame({ sessionId: 'enc-1', width: 640, height: 360, timestamp: 1, encoding: 'jpeg', data: 'ZmFrZQ==' })
+check(
+  '加密帧走 relay-data 信封并带 encrypted 标记',
+  encSent[1]?.type === 'relay-data' &&
+    encSent[1]?.payload.message?.kind === 'relay-frame' &&
+    encSent[1]?.payload.message?.frame?.encrypted === true,
+)
+
+const dropSent = []
+const dropping = new RelaySession({
+  signaling: { send: (type, payload) => dropSent.push({ type, payload }) },
+  sessionId: 'drop-1',
+  remoteId: 'host-drop',
+  onDataMessage: () => {},
+  onError: () => {},
+})
+dropping.activate(true)
+const bigChunk = 'x'.repeat(300 * 1024)
+for (let index = 0; index < 9; index += 1) dropping.sendData({ kind: 'clipboard', text: bigChunk })
+check('队列积压可超过 2MB 阈值', dropping.bufferedAmount > 2 * 1024 * 1024)
+const queuedBeforeDrop = dropSent.length
+dropping.sendFrame({ sessionId: 'drop-1', width: 640, height: 360, timestamp: 2, encoding: 'jpeg', data: 'ZmFrZQ==' })
+check('积压超限时画面帧被丢弃（业务数据优先）', dropSent.length === queuedBeforeDrop)
+dropping.release()
+
+const tone = new Float32Array(4800)
+for (let i = 0; i < tone.length; i += 1) tone[i] = Math.sin((2 * Math.PI * 440 * i) / 48_000) * 0.5
+const downsampled = downsampleFloat32(tone, 48_000, 16_000)
+check('降采样按 3:1 缩短', downsampled.length === 1600)
+const roundTrip = pcm16Base64ToFloat32(float32ToPcm16Base64(downsampled))
+let maxAudioError = 0
+for (let i = 0; i < downsampled.length; i += 1) {
+  maxAudioError = Math.max(maxAudioError, Math.abs((roundTrip[i] ?? 0) - (downsampled[i] ?? 0)))
+}
+check('PCM16 base64 往返误差在量化精度内', roundTrip.length === downsampled.length && maxAudioError < 1 / 300)
+
+const frameW = 128
+const frameH = 64
+const frameA = new Uint8ClampedArray(frameW * frameH * 4).fill(10)
+const frameSame = new Uint8ClampedArray(frameA)
+check('完全相同的帧判定为无变化', !frameHasChanged(frameA, frameSame, frameW, frameH))
+const frameDiff = new Uint8ClampedArray(frameA).fill(200)
+check('明显不同的帧判定为有变化', frameHasChanged(frameA, frameDiff, frameW, frameH))
+check('尺寸不一致直接视为变化', frameHasChanged(frameA, frameA.slice(0, frameA.length - 4), frameW, frameH))
+
+const storeSrc = readFileSync(new URL('../packages/desktop/src/renderer/stores/session.ts', import.meta.url), 'utf8')
+check('store 分发加密帧与音频消息', storeSrc.includes("case 'relay-frame'") && storeSrc.includes("case 'relay-audio'"))
+check('store 启停中继音频并清理', storeSrc.includes('startRelayAudio()') && storeSrc.includes('stopRelayAudio()'))
+check('store 透传 relay-start 加密能力声明', storeSrc.includes("message.payload.encryptedFrames === true"))
+const audioSvcSrc = readFileSync(new URL('../packages/desktop/src/renderer/services/relay-audio.ts', import.meta.url), 'utf8')
+check('中继音频使用 AudioWorklet 采集与缓冲播放', audioSvcSrc.includes('AudioWorkletProcessor') && audioSvcSrc.includes('pc-tap') && audioSvcSrc.includes('RelayAudioPlayer'))
+const captureSrc = readFileSync(new URL('../packages/desktop/src/renderer/services/relay-capture.ts', import.meta.url), 'utf8')
+check('帧采集接入帧差检测与静态心跳', captureSrc.includes('frameHasChanged(') && captureSrc.includes('IDLE_HEARTBEAT_MS') && captureSrc.includes('frameStats'))
+const viewSrc = readFileSync(new URL('../packages/desktop/src/renderer/views/SessionView.vue', import.meta.url), 'utf8')
+check('音量控件在中继模式同样可用', /<input\s+class="volume-slider"/.test(viewSrc) && !/v-if[^>]*p2p[\s\S]{0,80}?volume-slider/.test(viewSrc))
+
 const failed = results.filter((item) => !item.passed)
 console.log(`\n共 ${results.length} 项，通过 ${results.length - failed.length} 项，失败 ${failed.length} 项`)
 process.exitCode = failed.length === 0 ? 0 : 1

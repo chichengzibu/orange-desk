@@ -1,4 +1,5 @@
 import type { QualityTargets, RelayFrame } from '@orange-desk/shared'
+import { frameHasChanged } from '@orange-desk/shared'
 
 export interface RelayCaptureOptions {
   stream: MediaStream
@@ -10,10 +11,19 @@ export interface RelayCaptureOptions {
   onFrame(frame: RelayFrame): void
 }
 
+/** 画面连续静态时的强制心跳帧间隔（毫秒），保证控制端画面最终一致。 */
+const IDLE_HEARTBEAT_MS = 2_000
+
 interface CaptureTargets {
   fps: number
   jpegQuality: number
   maxWidth: number
+}
+
+/** 帧差统计（供界面展示与测试）。 */
+export interface RelayCaptureStats {
+  sent: number
+  skipped: number
 }
 
 /** 将本地媒体流定时编码为 JPEG 帧，供中继通道发送。 */
@@ -24,6 +34,11 @@ export class RelayCapture {
   private readonly targets: CaptureTargets
   private timer: number | null = null
   private running = false
+  /** 上一帧 RGBA 采样，用于帧差检测；尺寸变化或首帧时为 null。 */
+  private previousPixels: Uint8ClampedArray | null = null
+  private previousSize = ''
+  private lastSentAt = 0
+  private stats: RelayCaptureStats = { sent: 0, skipped: 0 }
 
   constructor(private readonly options: RelayCaptureOptions) {
     this.video = document.createElement('video')
@@ -65,6 +80,15 @@ export class RelayCapture {
     if (this.timer !== null) window.clearInterval(this.timer)
     this.timer = null
     this.video.srcObject = null
+    this.previousPixels = null
+    this.previousSize = ''
+    this.lastSentAt = 0
+    this.stats = { sent: 0, skipped: 0 }
+  }
+
+  /** 帧差统计：静态画面被跳过的帧数用于验证带宽优化效果。 */
+  get frameStats(): RelayCaptureStats {
+    return { ...this.stats }
   }
 
   private restartTimer(): void {
@@ -92,9 +116,29 @@ export class RelayCapture {
     }
 
     this.context.drawImage(this.video, 0, 0, width, height)
+
+    // 帧差检测：与上一帧网格分块比较，静态画面跳过编码与发送，
+    // 仅保留低频心跳帧兜底（光标变化、增量渲染最终一致）。
+    const pixels = this.context.getImageData(0, 0, width, height).data
+    const sizeKey = `${width}x${height}`
+    if (
+      this.previousPixels &&
+      this.previousSize === sizeKey &&
+      !frameHasChanged(this.previousPixels, pixels, width, height) &&
+      Date.now() - this.lastSentAt < IDLE_HEARTBEAT_MS
+    ) {
+      this.previousPixels = pixels
+      this.stats.skipped += 1
+      return
+    }
+    this.previousPixels = pixels
+    this.previousSize = sizeKey
+
     const dataUrl = this.canvas.toDataURL('image/jpeg', this.targets.jpegQuality)
     const data = dataUrl.split(',')[1]
     if (!data) return
+    this.lastSentAt = Date.now()
+    this.stats.sent += 1
 
     this.options.onFrame({
       sessionId: this.options.sessionId,

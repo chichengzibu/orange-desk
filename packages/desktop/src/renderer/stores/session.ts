@@ -1,5 +1,5 @@
 import { defineStore } from 'pinia'
-import { ref, shallowRef } from 'vue'
+import { ref, shallowRef, watch } from 'vue'
 import {
   AdaptiveQualityController,
   allowsDirect,
@@ -34,6 +34,7 @@ import { toAbsoluteInput } from '../services/input-mapping'
 import { FileTransferService } from '../services/file-transfer'
 import { PeerSession, type PeerState } from '../services/peer-session'
 import { RelayCapture } from '../services/relay-capture'
+import { RelayAudioPlayer, RelayAudioSender } from '../services/relay-audio'
 import { RelaySession } from '../services/relay-session'
 import { SecureChannel, type WireTransport } from '../services/secure-channel'
 import { SessionCrypto } from '../services/session-crypto'
@@ -100,6 +101,10 @@ export const useSessionStore = defineStore('session', () => {
   let peer: PeerSession | null = null
   let relay: RelaySession | null = null
   let relayCapture: RelayCapture | null = null
+  /** 本次中继的画面帧是否走加密数据通道（控制端 relay-start 声明）。 */
+  let relayFramesEncrypted = false
+  let relayAudioSender: RelayAudioSender | null = null
+  let relayAudioPlayer: RelayAudioPlayer | null = null
   let capture: CaptureSession | null = null
   let handlersAttached = false
   /** 保证会话公钥只广播一次，避免双端收到后互相重发形成消息回环。 */
@@ -192,6 +197,7 @@ export const useSessionStore = defineStore('session', () => {
     // 使用 release 而非 stop，避免对端 reset 时再次广播 relay-stop 形成回环。
     relay?.release()
     relayCapture?.stop()
+    stopRelayAudio()
     peer?.close()
     capture?.stop()
     fileTransfers.detach(false)
@@ -346,6 +352,17 @@ export const useSessionStore = defineStore('session', () => {
       case 'clipboard-request':
         void pushClipboard()
         break
+      case 'relay-frame':
+        // 加密帧路径：JPEG 经 SecureChannel 解封后落到这里（明文帧走 signaling relay-frame 监听）。
+        if (role.value === 'controller') {
+          relayFrameUrl.value = `data:image/jpeg;base64,${message.frame.data}`
+        }
+        break
+      case 'relay-audio':
+        if (role.value === 'controller') {
+          relayAudioPlayer?.push(message)
+        }
+        break
       case 'trust-grant':
         if (role.value === 'controller' && window.orangedesk.trusted) {
           void window.orangedesk.trusted
@@ -445,8 +462,8 @@ export const useSessionStore = defineStore('session', () => {
     }
   }
 
-  /** 切换到中继模式；start 表示由本端发起。 */
-  function activateRelay(start: boolean): void {
+  /** 切换到中继模式；start 表示由本端发起，encryptedFrames 表示画面帧走加密数据通道。 */
+  function activateRelay(start: boolean, encryptedFrames?: boolean): void {
     if (relay?.isActive || !sessionId.value || !remoteId.value) return
     clearFallbackTimer()
     clearUpgradeAbortTimer()
@@ -472,10 +489,13 @@ export const useSessionStore = defineStore('session', () => {
       },
     })
     relay = session
+    // 加密帧路径要求本端密钥已就绪；控制端发起时按当前协商状态声明能力。
+    const framesEncrypted = encryptedFrames ?? (start && sessionCrypto.isReady)
     // 必须先激活再绑定数据通道：bindTransport 会立刻发送续传控制消息，
     // 被动方若未激活，这些消息（以及后续画面帧）都会被 active 判断丢弃。
-    if (start) session.start()
-    else session.activate()
+    if (start) session.start(framesEncrypted)
+    else session.activate(framesEncrypted)
+    relayFramesEncrypted = framesEncrypted
     bindTransport({
       send: (message) => session.sendData(message),
       isReady: () => session.isActive,
@@ -483,6 +503,7 @@ export const useSessionStore = defineStore('session', () => {
     })
     startQualitySampling()
     startClipboardSync()
+    startRelayAudio()
     scheduleUpgrade()
   }
 
@@ -502,6 +523,38 @@ export const useSessionStore = defineStore('session', () => {
       error.value = caught instanceof Error ? caught.message : t('store.relayCaptureFailed')
     }
   }
+
+  /** 中继音频：被控端把系统声音 PCM 分块走加密数据通道；控制端建播放缓冲。 */
+  function startRelayAudio(): void {
+    if (role.value === 'host') {
+      const stream = localStream.value
+      if (!stream || !stream.getAudioTracks().length || relayAudioSender) return
+      const sender = new RelayAudioSender(stream, (chunk) => {
+        if (connectionMode.value !== 'relay') return
+        sendData({ kind: 'relay-audio', seq: chunk.seq, sampleRate: chunk.sampleRate, data: chunk.data })
+      })
+      relayAudioSender = sender
+      void sender.start()
+    } else if (!relayAudioPlayer) {
+      const player = new RelayAudioPlayer()
+      player.setVolume(remoteVolume.value)
+      relayAudioPlayer = player
+    }
+  }
+
+  function stopRelayAudio(): void {
+    relayAudioSender?.stop()
+    relayAudioSender = null
+    relayAudioPlayer?.close()
+    relayAudioPlayer = null
+  }
+
+  /** 控制端音量变化同步到中继音频播放缓冲。 */
+  function setRelayVolume(volume: number): void {
+    relayAudioPlayer?.setVolume(volume)
+  }
+
+  watch(remoteVolume, (volume) => relayAudioPlayer?.setVolume(volume))
 
   function createPeer(activeSessionId: string, stream?: MediaStream): PeerSession {
     const session = new PeerSession({
@@ -611,6 +664,8 @@ export const useSessionStore = defineStore('session', () => {
     relay = null
     relayCapture?.stop()
     relayCapture = null
+    stopRelayAudio()
+    relayFramesEncrypted = false
     relayFrameUrl.value = null
     connectionMode.value = 'p2p'
     state.value = 'connected'
@@ -826,8 +881,9 @@ export const useSessionStore = defineStore('session', () => {
       }
     })
 
-    signaling.on('relay-start', () => {
-      activateRelay(false)
+    signaling.on('relay-start', (message) => {
+      // 控制端声明 relay-frame 走加密信封；被控端据此把 JPEG 帧封装进 relay-data。
+      activateRelay(false, message.payload.encryptedFrames === true)
       if (role.value === 'host') void startRelayCapture()
     })
 

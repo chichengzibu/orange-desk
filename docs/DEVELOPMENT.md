@@ -20,7 +20,7 @@
 | `npm run start:signaling` | 以构建产物启动信令服务 |
 | `npm run package:win` / `package:mac` / `package:linux` | electron-builder 生成 NSIS / DMG / AppImage+deb 安装包 |
 | `npm run clean` | 清理构建产物 |
-| `npm run verify` | 全量构建 + 323 项自动化检查（见下） |
+| `npm run verify` | 全量构建 + 338 项自动化检查（见下） |
 | `npm run verify:joint` | 连接**真实信令服务进程**，双端角色走完整链路并对照验证清单 |
 | `npm run verify:gui` | 自动拉起两个 Electron 实例，经 CDP 驱动真实界面完成连接 |
 | `npm run verify:display` | 拉起一个 Electron 实例，逐显示器枚举真实采集轨道并输出多屏目视清单 |
@@ -33,7 +33,7 @@
 | `verify-transfer.mjs` | 5 | base64、分片与重组编解码 |
 | `verify-capture.mjs` | 13 | 多显示器稳定 ID 选择、原始分辨率捕获、无效源与无有效画面拒绝、系统声音环回捕获开关与 120fps 上限夹取、音频失败回退 |
 | `verify-file-transfer.mjs` | 12 | 真实驱动文件收发、原子落盘、逐字节/SHA-256、重名与缺片拒绝、落盘回执 |
-| `verify-relay.mjs` | 20 | `RelaySession` 主动/被动激活、数据与帧格式、批次限速、背压、停止与异常处理 |
+| `verify-relay.mjs` | 35 | `RelaySession` 主动/被动激活、数据与帧格式、批次限速、背压、停止与异常处理；加密帧 `relay-data` 路由与 2MB 丢帧、PCM 降采样/往返、帧差三态、中继音频与音量 store 接线 |
 | `verify-crypto.mjs` | 16 | ECDH/SAS、AES-GCM 封包、篡改与版本拒绝、`SecureChannel` 顺序还原、并发初始化复用密钥对 |
 | `verify-resume.mjs` | 19 | 通道中断、手动暂停、缓存丢失全量重传、逐字节还原与落盘哈希 |
 | `verify-input-bridge.mjs` | 24 | Windows 虚拟键映射、命令转换（含相对位移 relmove）、C# 桥接结构与 DPI/SendInput 声明 |
@@ -86,7 +86,7 @@
 | --- | --- | --- |
 | 1 | `npm run typecheck` 无错误 | 三包 strict 模式 exit 0 |
 | 2 | `npm run build` 全部成功 | 主进程 / 预加载 / 渲染层产物齐全 |
-| 3 | `npm run verify` 323 项全部通过 | 14 个脚本，0 失败 |
+| 3 | `npm run verify` 338 项全部通过 | 14 个脚本，0 失败 |
 | 4 | 信令服务健康检查通过 | `/healthz` 返回 `{status:"ok",devices:0,sessions:0}` |
 | 5 | 两台客户端可互相发现 | 真机两端设备列表互含对方，信令状态均为 connected |
 | 6 | 配对码错误时连接被拒绝 | 真机：被控端弹窗 → 点允许 → 拒绝；服务会话数 0，控制端提示「配对码不正确」 |
@@ -128,6 +128,7 @@
 | 43 | 全屏沉浸远控（对标 UU） | `window:set-full-screen`/`-get` IPC + preload；会话页 F11 / 双击画面 / 工具栏按钮切换，`body.session-fullscreen` 全局隐藏标题栏，页面头部隐藏、stage 去圆角铺满窗口 |
 | 44 | 异地连接与内网穿透文档 | 默认 STUN 换国内可达三件套（miwifi/bilibili/hitv）+ Google 海外兜底；README 新增「异地连接与内网穿透」小节：信令=会合点、中继即穿透、配对码跨网可行、三种无自建服务器路径；ARCHITECTURE 连接择优补同结论 |
 | 45 | v0.1.1 发布到 GitHub Releases | tag `v0.1.1` 指向 `646bb58`；资产 `orange-desk-0.1.1-win-x64.exe`（84.5 MiB）+ blockmap + `latest.yml`（SHA-512）；含防窥 V2、全屏沉浸与国内 STUN；仍未签名（cscInfo=null） |
+| 46 | 中继增强：音频 / 帧加密 / 帧差跳帧 | verify-relay 20→35 项：PCM16 base64 往返与 3:1 降采样精度、`frameHasChanged` 相同/差异/尺寸不一致三态、`encryptedFrames` 写入 relay-start、加密帧走 `relay-data` 信封带 `encrypted` 标记、积压 >2MB 丢帧保业务数据、store/采集/播放/音量控件源码断言；被控端 AudioWorklet 采集环回声音 → 16kHz PCM 分块走加密数据通道，控制端 ~100ms 抖动缓冲顺序播放；静态画面跳帧 + 2s 心跳兜底 |
 
 ### 待人工目视
 

@@ -18,6 +18,11 @@ export class RelaySession {
   private pumpTimer: number | null = null
   private lastSentAt = 0
   /**
+   * 控制端声明的能力：true 时画面帧改走加密数据通道（relay-data 的
+   * sealed 信封），中继服务器只见密文；缺省走明文 relay-frame 兼容旧端。
+   */
+  private encryptedFrames = false
+  /**
    * 信令默认限流 120 条/秒。每 100ms 最多 10 条（100 条/秒），
    * 既满足键鼠输入的低延迟，又保留文件分片吞吐并避开限流。
    */
@@ -35,12 +40,16 @@ export class RelaySession {
     return this.queuedBytes
   }
 
-  /** 通知对端进入中继模式。 */
-  start(): void {
+  /** 通知对端进入中继模式；encryptedFrames=true 时画面帧走加密数据通道。 */
+  start(encryptedFrames = false): void {
     if (this.active) return
     this.active = true
+    this.encryptedFrames = encryptedFrames
     try {
-      this.options.signaling.send('relay-start', { sessionId: this.options.sessionId })
+      this.options.signaling.send('relay-start', {
+        sessionId: this.options.sessionId,
+        ...(encryptedFrames ? { encryptedFrames: true } : {}),
+      })
     } catch (error) {
       this.options.onError(error instanceof Error ? error.message : '中继启动失败')
     }
@@ -61,8 +70,9 @@ export class RelaySession {
   }
 
   /** 被动进入中继模式：仅激活本地会话，不重复广播 relay-start。 */
-  activate(): void {
+  activate(encryptedFrames = false): void {
     this.active = true
+    this.encryptedFrames = encryptedFrames
   }
 
   /** 仅释放本地中继状态，不通知对端；用于升级为直连时同步切换。 */
@@ -118,9 +128,15 @@ export class RelaySession {
     this.pumpTimer = null
   }
 
-  /** 被控端通过信令服务发送 JPEG 帧。 */
+  /** 被控端发送画面帧：加密路径走 sealed 数据通道，兼容路径走明文 relay-frame。 */
   sendFrame(frame: RelayFrame): void {
     if (!this.active) return
+    if (this.encryptedFrames) {
+      // 画面帧可丢：队列积压超过 2MB 时丢弃当前帧，优先保证键鼠/文件等业务数据。
+      if (this.queuedBytes > 2 * 1024 * 1024) return
+      this.sendData({ kind: 'relay-frame', frame: { ...frame, encrypted: true } })
+      return
+    }
     try {
       this.options.signaling.send('relay-frame', {
         sessionId: this.options.sessionId,

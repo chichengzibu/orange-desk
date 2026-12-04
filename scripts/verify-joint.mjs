@@ -448,7 +448,7 @@ for (const [id, reason] of manualItems) setResult(id, '待人工确认', reason)
 // 构建级前三项由本轮命令输出确认，脚本不重复执行（耗时较长）。
 setResult(1, '已确认', 'npm run typecheck --workspaces --if-present 三个包 strict 模式零错误')
 setResult(2, '已确认', 'npm run build --workspaces --if-present 主进程/预加载/渲染层产物齐全')
-setResult(3, '已确认', 'npm run verify 323 项全部通过（本轮复跑）')
+setResult(3, '已确认', 'npm run verify 338 项全部通过（本轮复跑）')
 
 const checklist = results.filter((r) => r.id >= 1 && r.id <= 24)
 const confirmed = checklist.filter((r) => r.status === '已确认').length

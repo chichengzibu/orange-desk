@@ -462,8 +462,9 @@ onUnmounted(() => {
         >
           {{ sessionStore.upgrading ? t('session.directRetrying') : t('session.tryDirect') }}
         </button>
-        <template v-if="isController && sessionStore.connectionMode === 'p2p'">
+        <template v-if="isController">
           <button
+            v-if="sessionStore.connectionMode === 'p2p'"
             class="btn btn-sm"
             :disabled="!isConnected"
             @click="togglePointerLock"

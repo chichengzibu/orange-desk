@@ -126,6 +126,11 @@ export interface SignalIcePayload {
 
 export interface RelayStartPayload {
   sessionId: string
+  /**
+   * 控制端能力声明：true 时画面帧改走加密数据通道（DataChannelMessage 的
+   * relay-frame 分支），中继服务器只见密文；缺省走明文 relay-frame 兼容旧客户端。
+   */
+  encryptedFrames?: boolean
 }
 
 export interface RelayStopPayload {

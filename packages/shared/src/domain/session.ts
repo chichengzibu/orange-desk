@@ -82,4 +82,9 @@ export interface RelayFrame {
   encoding: 'jpeg'
   /** base64 编码的 JPEG 数据，确保可通过 JSON 信令通道传输。 */
   data: string
+  /**
+   * true 时该帧经端到端加密数据通道（relay-data 的 sealed 信封）发送，
+   * 信令服务器只看到密文；仅在加密未就绪时走明文 relay-frame 兜底。
+   */
+  encrypted?: boolean
 }

@@ -122,7 +122,7 @@ P2P 直连帧率目标由 `QualityTargets.p2pFps` 给出（流畅 15 / 均衡 30
 
 ### 中继降级
 
-`RelayCapture` 把本地媒体流按当前画质目标给定的帧率绘制到隐藏 canvas 并编码为 base64 JPEG（默认 12 fps，自适应开启后动态调整），`RelayFrame` 经信令服务转发，控制端直接渲染为图片。中继不参与 WebRTC，完全绕开 NAT 穿透问题，代价是服务端带宽占用与画质下降。业务数据在中继下同样经 `SecureChannel` 加密。
+`RelayCapture` 把本地媒体流按当前画质目标给定的帧率绘制到隐藏 canvas 并编码为 base64 JPEG（默认 12 fps，自适应开启后动态调整），`RelayFrame` 经信令服务转发，控制端直接渲染为图片。中继不参与 WebRTC，完全绕开 NAT 穿透问题，代价是服务端带宽占用与画质下降。业务数据在中继下同样经 `SecureChannel` 加密。带宽优化三项已落地：**帧差跳帧**（`frameHasChanged` 网格分块采样，静态画面只发 2 秒心跳帧）、**加密帧路径**（控制端 `relay-start` 声明 `encryptedFrames`，帧走 `sealed` 信封，服务端只见密文；队列积压 >2MB 时丢帧保键鼠/文件）、**中继音频**（被控端 AudioWorklet 取环回音轨 → 16kHz mono PCM16 base64，约 7.8 块/秒，仍走加密数据通道；控制端按发送时钟顺序调度播放，音量与 P2P 共用同一控件）。
 
 `RelaySession` 对 `relay-data` 做约 60 条/秒的限速队列并暴露 `bufferedAmount`，避免突发文件分片超过信令服务默认 120 条/秒的共享限流而被丢弃；画面帧与业务数据共同受该预算约束。通道释放时清空本地待发队列，文件续传通过新通道的位图协商恢复。
 
@@ -158,7 +158,7 @@ P2P 直连帧率目标由 `QualityTargets.p2pFps` 给出（流畅 15 / 均衡 30
 
 ## 扩展点
 
-- **中继优化**：连续帧差分编码、静态画面暂停发送以降低带宽；中继通道承载音频（当前仅 P2P 传音频）。
+- **中继优化**（已实现）：帧差检测（64px 网格分块采样）在静态画面时跳帧、仅保留 2 秒心跳帧；中继通道经 AudioWorklet 采集环回声音，降采样 16kHz PCM16 分块走加密数据通道，控制端 ~100ms 抖动缓冲顺序播放；密钥就绪时画面帧改走 `sealed` 信封（`relay-data`），服务端不可读画面。
 - **HDR 传输**：当前 Electron 34（Chromium 132）无法走通 HDR——屏幕采集侧（`desktopCapturer`/`getUserMedia`）只输出 SDR（系统 tone-mapping 后），WebRTC 侧颜色空间 RTP 头扩展虽已存在，但 HDR 编码与采集轨 HDR 开关在 W3C webrtc-extensions #253（2026-06「On the road to HDR」）仍在讨论，MediaCapabilities 甚至对 `webrtc` 类型拒绝 HDR 字段。要做 HDR 只能脱离 WebRTC 视频链路：原生插件走 Windows Graphics Capture 取 HDR/PQ 帧 → NVENC/AMF Main10 硬编 → 自建传输（Parsec/Moonlight 式私有栈），属于视频核心重写，列为远期。4K144 与 4:4:4 色度同理超出 WebRTC 默认 4:2:0 的范围，需要相同路线。
 - **媒体流应用层加密**：在 `RTCPeerConnection` 之上使用 Insertable Streams（当前媒体依赖 DTLS-SRTP）。
 - **原生驱动跨平台统一**：把 PowerShell 桥接模式扩展到 macOS（CGEvent）与 Linux（XTest）；隐私屏的捕获排除（WDA）同理可映射到 macOS `CGShieldingWindowLevel`。

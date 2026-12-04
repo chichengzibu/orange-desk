@@ -1,4 +1,4 @@
-import type { InputEvent } from './session.js'
+import type { InputEvent, RelayFrame } from './session.js'
 
 /** 文件传输元数据，在分片发送前先送达对端。 */
 export interface FileTransferMeta {
@@ -90,6 +90,16 @@ export type DataChannelMessage =
       files?: ClipboardFile[]
     }
   | { kind: 'clipboard-request' }
+  /**
+   * 中继画面帧改走加密数据通道：加密开启后服务端只转发 sealed 密文，
+   * 自托管中继也无法读取画面内容。
+   */
+  | { kind: 'relay-frame'; frame: RelayFrame }
+  /**
+   * 中继模式下的远端音频分块：被控端把系统声音降采样为 16kHz mono
+   * PCM16 后按块发送，控制端经 Web Audio 播放（对标 UU 中继也有声音）。
+   */
+  | { kind: 'relay-audio'; seq: number; sampleRate: number; data: string }
   /** 端到端加密会话内交换的长期信任密钥，用于后续免凭据连接。 */
   | {
       kind: 'trust-grant'
