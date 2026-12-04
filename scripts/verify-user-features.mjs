@@ -38,6 +38,11 @@ check('自启动 IPC 通道存在', ipcSource.includes('AutoLaunchSet'))
 check('托盘隐藏 IPC 通道存在', ipcSource.includes('WindowHideToTray'))
 check('登录项服务已实现', existsSync(join(root, 'packages/desktop/src/main/services/auto-launch.ts')))
 check('关闭窗口不再退出进程', !read('packages/desktop/src/main/index.ts').includes('app.quit()\n})'))
+check(
+  '单实例锁：重复启动唤起已有实例',
+  read('packages/desktop/src/main/index.ts').includes('requestSingleInstanceLock') &&
+    read('packages/desktop/src/main/index.ts').includes("app.on('second-instance'"),
+)
 
 // ---- 已记住设备 ----
 check('信任设备协议已定义', existsSync(join(root, 'packages/shared/src/domain/trusted-device.ts')))

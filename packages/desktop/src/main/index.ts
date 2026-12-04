@@ -30,10 +30,26 @@ const updater = new UpdateService()
 
 let tray: Tray | null = null
 
+/** 唤起主窗口：已最小化时先恢复，再显示并聚焦。 */
 function showWindow(): void {
   const window = getMainWindow() ?? createMainWindow()
+  if (window.isMinimized()) window.restore()
   window.show()
   window.focus()
+}
+
+// 单实例锁：重复双击桌面图标/快捷方式时唤起已运行的实例，
+// 不再启动第二个进程（否则任务栏与托盘会出现多个相同程序，且互相争抢全局快捷键）。
+// 锁与 userData 目录绑定：GUI 联调脚本以隔离 --user-data-dir 启动多实例，互不影响。
+const gotMainInstanceLock = app.requestSingleInstanceLock()
+if (!gotMainInstanceLock) {
+  app.quit()
+} else {
+  app.on('second-instance', (_event, argv) => {
+    // 以 --background 再次启动（开机自启动撞上已运行实例）：保持后台驻留，不打扰前台窗口。
+    if (argv.includes('--background')) return
+    showWindow()
+  })
 }
 
 /** 托盘常驻：关闭窗口后程序继续在后台运行，随时可恢复或被信任设备连接。 */
@@ -78,37 +94,39 @@ function refreshTray(): void {
   )
 }
 
-app.whenReady().then(async () => {
-  await access.load()
-  await trusted.load()
-  await injector.initialize()
-  registerIpcHandlers({ identity, injector, access, trusted, autoLaunch, privacy, updater, appVersion: app.getVersion() })
-  createTray()
-  // 更新状态变化（发现新版/下载完成）时刷新托盘里的更新入口。
-  updater.onStateChanged(() => refreshTray())
-  // 语言切换：按新语言重建托盘菜单与正在显示的隐私屏遮挡页。
-  onLocaleChanged(() => {
-    refreshTray()
-    privacy.refresh()
+if (gotMainInstanceLock) {
+  app.whenReady().then(async () => {
+    await access.load()
+    await trusted.load()
+    await injector.initialize()
+    registerIpcHandlers({ identity, injector, access, trusted, autoLaunch, privacy, updater, appVersion: app.getVersion() })
+    createTray()
+    // 更新状态变化（发现新版/下载完成）时刷新托盘里的更新入口。
+    updater.onStateChanged(() => refreshTray())
+    // 语言切换：按新语言重建托盘菜单与正在显示的隐私屏遮挡页。
+    onLocaleChanged(() => {
+      refreshTray()
+      privacy.refresh()
+    })
+    createMainWindow()
+    // 全局快捷键：任意界面下 Ctrl+Alt+P 切换隐私屏
+    globalShortcut.register('CommandOrControl+Alt+P', () => privacy.toggle())
+    // 开机自启动时静默驻留后台，用户从托盘唤起。
+    if (process.argv.includes('--background')) getMainWindow()?.hide()
+
+    app.on('activate', showWindow)
   })
-  createMainWindow()
-  // 全局快捷键：任意界面下 Ctrl+Alt+P 切换隐私屏
-  globalShortcut.register('CommandOrControl+Alt+P', () => privacy.toggle())
-  // 开机自启动时静默驻留后台，用户从托盘唤起。
-  if (process.argv.includes('--background')) getMainWindow()?.hide()
 
-  app.on('activate', showWindow)
-})
+  // 后台常驻：关窗不退出，托盘菜单提供显式退出入口。
+  app.on('window-all-closed', () => {
+    // 渲染进程与网络信令保持运行，已记住设备可随时连接。
+  })
 
-// 后台常驻：关窗不退出，托盘菜单提供显式退出入口。
-app.on('window-all-closed', () => {
-  // 渲染进程与网络信令保持运行，已记住设备可随时连接。
-})
-
-app.on('before-quit', () => {
-  injector.dispose()
-  globalShortcut.unregisterAll()
-  privacy.hide()
-  tray?.destroy()
-  tray = null
-})
+  app.on('before-quit', () => {
+    injector.dispose()
+    globalShortcut.unregisterAll()
+    privacy.hide()
+    tray?.destroy()
+    tray = null
+  })
+}
