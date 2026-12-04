@@ -295,6 +295,13 @@ async function installUpdate(): Promise<void> {
 
 onMounted(() => {
   if (api.update) {
+    // 先取主进程当前状态：安装版打开设置页即显示版本号与可用状态，不必等一次手动检查。
+    void api.update
+      .get()
+      .then((state) => {
+        updateState.value = state
+      })
+      .catch(() => undefined)
     unsubscribeUpdate = api.update.onEvent((state) => {
       updateState.value = state
     })

@@ -34,7 +34,7 @@
 | WSS/TLS 信令 | 已实现 | `ORANGE_TLS_CERT/KEY` 启用 wss，明文连接被拒；健康检查报告 tls 状态；附 Docker Compose（signaling + coturn TURN）部署模板 |
 | 安装包分发 | 已实现 | electron-builder：Windows NSIS、macOS DMG、Linux AppImage/deb，含橘子图标与中文快捷方式 |
 | 中英双语 | 已实现 | 界面、托盘与隐私屏文案内置简体中文 / English，跟随系统或手动切换，语言偏好持久化 |
-| 自动更新 | 已实现 | electron-updater 对接 GitHub Releases：托盘与设置页检查更新，下载完成后一键重启安装；开发模式自动跳过 |
+| 自动更新 | 已实现 | electron-updater 对接 GitHub Releases：打开设置页即显示当前版本与更新状态，托盘与设置页检查更新，下载完成后一键重启安装；开发模式（源码运行）自动禁用 |
 | 远程开机（WOL） | 已实现 | 对标 UU 远程开机：设备在线时登记网卡 MAC，离线后仍可在「已记住的设备」点「远程开机」；唤醒魔术包由同局域网内在线的 OrangeDesk 设备代发（BIOS/网卡需开启 WOL） |
 | TURN 临时凭据 | 已实现 | 服务端内置 TURN REST API，按接入令牌签发 12 小时有效临时凭据（HMAC-SHA1，配 coturn `use-auth-secret`）；客户端自动领取注入，只需填信令地址即可享受 TURN 中继 |
 
@@ -174,7 +174,7 @@ npm run package:linux   # release/OrangeDesk-<版本>-linux-x64.{AppImage,deb}
 
 ```bash
 npm run typecheck   # 三个包 strict 模式类型检查
-npm run verify      # 全量构建 + 354 项自动化检查
+npm run verify      # 全量构建 + 355 项自动化检查
 ```
 
 `npm run verify` 覆盖：信令集成(24)、编解码(5)、屏幕捕获(13)、文件收发与落盘回执(12)、中继会话与背压·加密帧·音频·帧差(35)、加密(16)、断点与手动续传(19)、输入桥接(24)、接入与无人值守(28)、自适应画质(29)、已记住设备(13)、用户需求对齐能力(67)、WSS/TLS(6)、隐私屏与打包(47)。

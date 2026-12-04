@@ -92,10 +92,25 @@ check(
   read('packages/desktop/src/main/services/update-service.ts').includes('electron-updater') &&
     read('packages/desktop/src/main/services/update-service.ts').includes('app.isPackaged'),
 )
-check('更新 IPC 通道已定义', ipcSource.includes('UpdateCheck') && ipcSource.includes('UpdateInstall') && ipcSource.includes('UpdateEvent'))
+check(
+  '更新 IPC 通道已定义',
+  ipcSource.includes('UpdateCheck') &&
+    ipcSource.includes('UpdateGet') &&
+    ipcSource.includes('UpdateInstall') &&
+    ipcSource.includes('UpdateEvent'),
+)
 check('更新状态类型已导出', ipcSource.includes('interface UpdateState') && ipcSource.includes("type UpdatePhase"))
-check('主进程挂载更新服务与托盘菜单', read('packages/desktop/src/main/index.ts').includes('new UpdateService') && read('packages/desktop/src/main/i18n.ts').includes('tray.checkUpdate'))
+check(
+  '主进程挂载更新服务与托盘菜单',
+  read('packages/desktop/src/main/index.ts').includes('new UpdateService') &&
+    read('packages/desktop/src/main/i18n.ts').includes('tray.checkUpdate'),
+)
 check('preload 暴露 update API', read('packages/desktop/src/preload/index.ts').includes('onEvent'))
+check(
+  '设置页打开即同步更新状态（安装版不误报开发模式）',
+  read('packages/desktop/src/main/ipc.ts').includes('IpcChannel.UpdateGet') &&
+    read('packages/desktop/src/renderer/views/SettingsView.vue').includes('api.update'),
+)
 check('builder 发布到 GitHub Releases', read('packages/desktop/electron-builder.yml').includes('provider: github'))
 check(
   '设置页含自动更新卡片与双语文案',

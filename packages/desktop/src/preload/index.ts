@@ -125,6 +125,7 @@ export interface OrangeDeskApi {
   }
   /** 自动更新：仅打包后的安装版可用；状态经 update.onEvent 订阅推送。 */
   update: {
+    get(): Promise<UpdateState>
     check(): Promise<UpdateState>
     install(): Promise<void>
     onEvent(listener: (state: UpdateState) => void): () => void
@@ -205,6 +206,7 @@ const api: OrangeDeskApi = {
     set: (setting) => ipcRenderer.send(IpcChannel.LocaleSet, setting),
   },
   update: {
+    get: () => ipcRenderer.invoke(IpcChannel.UpdateGet),
     check: () => ipcRenderer.invoke(IpcChannel.UpdateCheck),
     install: () => ipcRenderer.invoke(IpcChannel.UpdateInstall),
     onEvent: (listener) => {

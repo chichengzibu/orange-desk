@@ -364,7 +364,8 @@ export function registerIpcHandlers({
     setLocaleSetting(setting)
   })
 
-  // 自动更新：手动检查 / 下载完成后重启安装；状态经 UpdateEvent 推送给渲染层。
+  // 自动更新：初始状态同步 / 手动检查 / 下载完成后重启安装；状态经 UpdateEvent 推送给渲染层。
+  ipcMain.handle(IpcChannel.UpdateGet, () => updater.getState())
   ipcMain.handle(IpcChannel.UpdateCheck, () => updater.check())
   ipcMain.handle(IpcChannel.UpdateInstall, () => {
     updater.install()

@@ -40,6 +40,7 @@ export const IpcChannel = {
   AutoLaunchSet: 'auto-launch:set',
   LocaleSet: 'locale:set',
   UpdateCheck: 'update:check',
+  UpdateGet: 'update:get',
   UpdateInstall: 'update:install',
   UpdateEvent: 'update:event',
 } as const
