@@ -30,30 +30,34 @@ const sample = (overrides = {}) => ({
 const low = qualityTargetsForLevel(0)
 const mid = qualityTargetsForLevel(1)
 const high = qualityTargetsForLevel(2)
+const ultra = qualityTargetsForLevel(3)
 check(
-  '三档画质目标随等级单调递增',
-  low.fps < mid.fps && mid.fps < high.fps &&
-    low.jpegQuality < mid.jpegQuality && mid.jpegQuality < high.jpegQuality &&
-    low.maxWidth < mid.maxWidth && mid.maxWidth < high.maxWidth &&
-    low.maxBitrateKbps < mid.maxBitrateKbps && mid.maxBitrateKbps < high.maxBitrateKbps,
+  '四档画质目标随等级单调递增',
+  low.fps < mid.fps && mid.fps < high.fps && high.fps < ultra.fps &&
+    low.jpegQuality < mid.jpegQuality && mid.jpegQuality < high.jpegQuality && high.jpegQuality < ultra.jpegQuality &&
+    low.maxWidth < mid.maxWidth && mid.maxWidth < high.maxWidth && high.maxWidth < ultra.maxWidth &&
+    low.maxBitrateKbps < mid.maxBitrateKbps && mid.maxBitrateKbps < high.maxBitrateKbps && high.maxBitrateKbps < ultra.maxBitrateKbps,
 )
-check('档位表包含三档', QUALITY_LEVELS.length === 3)
+check('档位表包含四档', QUALITY_LEVELS.length === 4)
 check('低于下界的等级夹取到最省流档', JSON.stringify(qualityTargetsForLevel(-9)) === JSON.stringify(low))
-check('高于上界的等级夹取到最清晰档', JSON.stringify(qualityTargetsForLevel(99)) === JSON.stringify(high))
+check('高于上界的等级夹取到超清档', JSON.stringify(qualityTargetsForLevel(99)) === JSON.stringify(ultra))
 check(
   '画质目标数值均在合法范围',
   QUALITY_LEVELS.every(
     (t) =>
       t.fps > 0 && t.fps <= 60 &&
+      (t.p2pFps === undefined || t.p2pFps <= 144) &&
       t.jpegQuality > 0 && t.jpegQuality <= 1 &&
-      t.maxWidth > 0 && t.maxBitrateKbps > 0,
+      t.maxWidth > 0 && t.maxWidth <= 3840 && t.maxBitrateKbps > 0,
   ),
 )
 check('默认配置为均衡档且启用自适应', DEFAULT_QUALITY_CONFIG.enabled && DEFAULT_QUALITY_CONFIG.profile === 'balanced')
 check(
   '画质偏好映射到初始等级',
-  QUALITY_PROFILE_LEVEL.smooth === 0 && QUALITY_PROFILE_LEVEL.balanced === 1 && QUALITY_PROFILE_LEVEL.sharp === 2,
+  QUALITY_PROFILE_LEVEL.smooth === 0 && QUALITY_PROFILE_LEVEL.balanced === 1 &&
+    QUALITY_PROFILE_LEVEL.sharp === 2 && QUALITY_PROFILE_LEVEL.ultra === 3,
 )
+check('超清档对标 4K144：3840 宽 / p2pFps 144', ultra.maxWidth === 3840 && ultra.p2pFps === 144)
 
 // ---------- 网络压力折算 ----------
 check('低延迟直连不降档', networkPressure(sample()) === 0)

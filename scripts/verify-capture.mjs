@@ -52,7 +52,7 @@ check('关闭声音时不带 audio 约束', constraints.audio === undefined)
 const capture120 = await service.startCapture('screen:0', { maxFrameRate: 120 })
 check('帧率上限可放宽到 120 fps', constraints.video.mandatory.maxFrameRate === 120 && capture120.audioCaptured === true)
 const captureClamped = await service.startCapture('screen:0', { maxFrameRate: 240 })
-check('帧率上限夹取到 120', constraints.video.mandatory.maxFrameRate === 120 && captureClamped.audioCaptured === true)
+check('帧率上限夹取到 144', constraints.video.mandatory.maxFrameRate === 144 && captureClamped.audioCaptured === true)
 audioThrows = true
 const captureFallback = await service.startCapture('screen:0')
 check('音频环回不可用时自动回退仅画面', captureFallback.audioCaptured === false && constraints.audio === undefined)

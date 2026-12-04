@@ -113,6 +113,44 @@ check('主进程写入 HTML', read('packages/desktop/src/main/ipc.ts').includes(
 check('文件剪贴板写入系统', read('packages/desktop/src/main/ipc.ts').includes("writeBuffer('FileNameW'"))
 check('文件剪贴板复用安全落盘', read('packages/desktop/src/main/ipc.ts').includes('saveReceivedFile('))
 
+// ---- 超清画质档（4K144 / 硬件编码） ----
+const accessDomain = read('packages/shared/src/domain/access.ts')
+check(
+  '存在超清画质档 ultra',
+  accessDomain.includes("'ultra'") && accessDomain.includes('LEVEL_ULTRA'),
+)
+check('超清档 4K 宽 3840', accessDomain.includes('maxWidth: 3840'))
+check('超清档 P2P 帧率 144', accessDomain.includes('p2pFps: 144'))
+check('采集硬上限提到 144', read('packages/desktop/src/renderer/services/capture-service.ts').includes('CAPTURE_MAX_FRAME_RATE = 144'))
+check(
+  '自适应最高等级由档位数量推导',
+  read('packages/shared/src/utils/adaptive-quality.ts').includes('QUALITY_LEVELS.length - 1'),
+)
+check('协商优先硬件友好编码 H265/H264', read('packages/desktop/src/renderer/services/peer-session.ts').includes("['video/H265', 'video/H264'"))
+check('设置页画质下拉含 ultra 选项', read('packages/desktop/src/renderer/views/SettingsView.vue').includes('<option value="ultra">'))
+
+// ---- 剪贴板无感知自动同步 ----
+const sessionStore = read('packages/desktop/src/renderer/stores/session.ts')
+check('会话期剪贴板每秒轮询签名', sessionStore.includes('startClipboardSync') && sessionStore.includes('clipboard.signature()'))
+check('收到对端内容进入抑制窗防回环', sessionStore.includes('clipboardSuppressUntil'))
+check('主进程提供轻量签名通道', read('packages/desktop/src/main/ipc.ts').includes('IpcChannel.ClipboardSignature'))
+check('签名类型不含图片负载', dataChannel.includes('hasImage: boolean') && dataChannel.includes('interface ClipboardSignature'))
+check('手动剪贴板按钮已移除（改无感）', !read('packages/desktop/src/renderer/views/SessionView.vue').includes('syncClipboard()'))
+
+// ---- 拖拽文件即发送 ----
+const sessionView = read('packages/desktop/src/renderer/views/SessionView.vue')
+check('远端画面支持拖拽投放', sessionView.includes('@drop="onStageDrop"') && sessionView.includes('onStageDragOver'))
+check('拖拽有可视高亮反馈', sessionView.includes('stage-drag-active') && sessionView.includes('dropToSendFiles'))
+
+// ---- 游戏键位预设 ----
+check('键位预设库已实现', existsSync(join(root, 'packages/desktop/src/renderer/services/game-presets.ts')))
+const { GAME_PRESETS, applyGamePreset } = await import('../packages/desktop/src/renderer/services/game-presets.ts')
+check('内置多套键位预设', GAME_PRESETS.length >= 4)
+check('FPS 预设 RT 映射鼠标左键射击', applyGamePreset('fps', true)?.buttons[7]?.button === 'left')
+check('套用预设保留手柄开关状态', applyGamePreset('racing', false)?.enabled === false)
+check('未知预设安全返回空', applyGamePreset('__nope__', true) === null)
+check('设置页含预设下拉', read('packages/desktop/src/renderer/views/SettingsView.vue').includes('settings.gamepadPresetLabel'))
+
 const passed = results.filter((item) => item.passed).length
 console.log(`\n用户需求对齐验证：${passed}/${results.length} 通过`)
 if (passed !== results.length) process.exitCode = 1

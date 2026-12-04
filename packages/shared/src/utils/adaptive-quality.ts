@@ -1,13 +1,14 @@
 import { QUALITY_HYSTERESIS_DOWN, QUALITY_HYSTERESIS_UP } from '../constants.js'
 import {
   qualityTargetsForLevel,
+  QUALITY_LEVELS,
   QUALITY_PROFILE_LEVEL,
   type AdaptiveQualityConfig,
   type QualityTargets,
 } from '../domain/access.js'
 import type { ConnectionQuality } from '../domain/connection.js'
 
-const MAX_LEVEL = 2
+const MAX_LEVEL = QUALITY_LEVELS.length - 1
 
 /**
  * 依据连接质量动态调整画质目标。

@@ -66,7 +66,9 @@ function readQuality(): AdaptiveQualityConfig {
     if (!raw) return { ...DEFAULT_QUALITY_CONFIG }
     const parsed = JSON.parse(raw) as Partial<AdaptiveQualityConfig>
     const profile: QualityProfile =
-      parsed.profile === 'smooth' || parsed.profile === 'sharp' ? parsed.profile : 'balanced'
+      parsed.profile === 'smooth' || parsed.profile === 'sharp' || parsed.profile === 'ultra'
+        ? parsed.profile
+        : 'balanced'
     return { enabled: parsed.enabled !== false, profile }
   } catch {
     return { ...DEFAULT_QUALITY_CONFIG }

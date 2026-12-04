@@ -98,13 +98,45 @@ export class PeerSession {
       this.pc.addTransceiver('video', { direction: 'recvonly' })
       this.pc.addTransceiver('audio', { direction: 'recvonly' })
     }
+    this.preferHardwareFriendlyCodecs()
     await this.negotiate()
+  }
+
+  /**
+   * 把硬件编码友好的编解码排到前面：Electron ≥33 起集成 HEVC/H.264 硬件
+   * 编码（Windows Media Foundation / VideoToolbox / VAAPI），4K 高帧率档位
+   * 必须依赖硬编，软编 VP8 在 4K 下会掉帧。列表按能力协商过滤——对端或
+   * 当前 Electron 不支持的编码会被自动跳过，失败不影响默认协商。
+   */
+  private preferHardwareFriendlyCodecs(): void {
+    try {
+      const desired = ['video/H265', 'video/H264', 'video/AV1', 'video/VP9', 'video/VP8']
+      for (const transceiver of this.pc.getTransceivers()) {
+        const kind = transceiver.receiver?.track?.kind ?? transceiver.sender?.track?.kind
+        if (kind !== 'video') continue
+        const caps = RTCRtpSender.getCapabilities?.('video')
+        if (!caps) continue
+        const ordered: (typeof caps.codecs)[number][] = []
+        for (const mime of desired) {
+          for (const codec of caps.codecs) {
+            if (codec.mimeType.toLowerCase() === mime.toLowerCase()) ordered.push(codec)
+          }
+        }
+        for (const codec of caps.codecs) {
+          if (!ordered.includes(codec)) ordered.push(codec)
+        }
+        transceiver.setCodecPreferences(ordered)
+      }
+    } catch {
+      // 部分 Electron 版本不支持设置编解码偏好，保持 WebRTC 默认协商。
+    }
   }
 
   /** 被控端处理 offer 并回复 answer。 */
   async acceptOffer(sdp: RTCSessionDescriptionInit): Promise<void> {
     await this.guard(async () => {
       await this.pc.setRemoteDescription(sdp)
+      this.preferHardwareFriendlyCodecs()
       const answer = await this.pc.createAnswer()
       await this.pc.setLocalDescription(answer)
       this.options.signaling.send('signal-answer', {

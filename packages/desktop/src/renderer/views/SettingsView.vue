@@ -3,6 +3,7 @@ import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { ACCESS_MIN_SECRET_LENGTH, isAccessSecret, type AccessStatus, type UpdateState } from '@orange-desk/shared'
 import type { DesktopSource } from '../../preload/index'
 import { DEFAULT_GAMEPAD_MAPPING, type GamepadAction } from '@/services/gamepad-bridge'
+import { GAME_PRESETS, applyGamePreset } from '@/services/game-presets'
 import { languageSetting, setLanguageSetting, t } from '@/i18n'
 import { useDeviceStore } from '@/stores/device'
 import { useSettingsStore } from '@/stores/settings'
@@ -50,6 +51,27 @@ const gamepadActionOptions = [
   { value: 'e', labelKey: 'common.keyE' },
   { value: 'm', labelKey: 'common.keyM' },
   { value: 'escape', labelKey: 'common.keyEsc' },
+  { value: 'w', labelKey: 'common.keyW' },
+  { value: 'a', labelKey: 'common.keyA' },
+  { value: 's', labelKey: 'common.keyS' },
+  { value: 'd', labelKey: 'common.keyD' },
+  { value: 'c', labelKey: 'common.keyC' },
+  { value: 'f', labelKey: 'common.keyF' },
+  { value: 'x', labelKey: 'common.keyX' },
+  { value: 'z', labelKey: 'common.keyZ' },
+  { value: 'n', labelKey: 'common.keyN' },
+  { value: '1', labelKey: 'common.key1' },
+  { value: '2', labelKey: 'common.key2' },
+  { value: '7', labelKey: 'common.key7' },
+  { value: '9', labelKey: 'common.key9' },
+  { value: 'shift', labelKey: 'common.keyShift' },
+  { value: 'tab', labelKey: 'common.keyTab' },
+  { value: 'enter', labelKey: 'common.keyEnter' },
+  { value: 'backspace', labelKey: 'common.keyBackspace' },
+  { value: 'arrowup', labelKey: 'common.keyUp' },
+  { value: 'arrowdown', labelKey: 'common.keyDown' },
+  { value: 'arrowleft', labelKey: 'common.keyLeft' },
+  { value: 'arrowright', labelKey: 'common.keyRight' },
   { value: 'mouse-left', labelKey: 'settings.actionMouseLeft' },
   { value: 'mouse-right', labelKey: 'settings.actionMouseRight' },
 ] as const
@@ -84,6 +106,13 @@ function changeGamepadAction(index: number, event: Event): void {
 
 function resetGamepadMapping(): void {
   settings.gamepad = structuredClone(DEFAULT_GAMEPAD_MAPPING)
+}
+
+function applyPreset(event: Event): void {
+  const select = event.target as HTMLSelectElement
+  const applied = applyGamePreset(select.value, settings.gamepad.enabled)
+  if (applied) settings.gamepad = applied
+  select.value = ''
 }
 
 const preferenceOptions = [
@@ -379,6 +408,15 @@ onBeforeUnmount(() => {
       <p class="hint">
         {{ t('settings.gamepadHint') }}
       </p>
+      <div class="preset-row">
+        <label class="label" for="game-preset">{{ t('settings.gamepadPresetLabel') }}</label>
+        <select id="game-preset" class="input" @change="applyPreset($event)">
+          <option value="">{{ t('settings.gamepadPresetPlaceholder') }}</option>
+          <option v-for="preset in GAME_PRESETS" :key="preset.id" :value="preset.id">
+            {{ t(preset.labelKey) }}
+          </option>
+        </select>
+      </div>
       <div class="gamepad-grid">
         <label v-for="(label, index) in gamepadButtonLabels" :key="index" class="gamepad-row">
           <span>{{ label() }}</span>
@@ -451,6 +489,7 @@ onBeforeUnmount(() => {
         <option value="smooth">{{ t('settings.profileSmooth') }}</option>
         <option value="balanced">{{ t('settings.profileBalanced') }}</option>
         <option value="sharp">{{ t('settings.profileSharp') }}</option>
+        <option value="ultra">{{ t('settings.profileUltra') }}</option>
       </select>
       <p class="hint">
         {{ t('settings.qualityHint') }}

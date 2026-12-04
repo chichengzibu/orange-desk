@@ -18,8 +18,8 @@ export interface CaptureOptions {
   maxFrameRate?: number
 }
 
-/** 采集帧率硬上限，避免超高刷屏在无谓地消耗编码器与带宽。 */
-export const CAPTURE_MAX_FRAME_RATE = 120
+/** 采集帧率硬上限，与超清档 p2pFps=144 对齐，避免超高刷屏在无谓地消耗编码器与带宽。 */
+export const CAPTURE_MAX_FRAME_RATE = 144
 
 /** 屏幕捕获服务：通过主进程枚举屏幕，再以桌面媒体流方式采集。 */
 export class CaptureService {

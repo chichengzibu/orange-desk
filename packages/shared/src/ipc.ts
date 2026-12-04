@@ -24,6 +24,7 @@ export const IpcChannel = {
   TrustedRemove: 'trusted:remove',
   ClipboardRead: 'clipboard:read',
   ClipboardWrite: 'clipboard:write',
+  ClipboardSignature: 'clipboard:signature',
   FileSave: 'file:save',
   ShellOpenExternal: 'shell:open-external',
   WindowHideToTray: 'window:hide-to-tray',

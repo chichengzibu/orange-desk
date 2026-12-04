@@ -4,6 +4,7 @@ import { app, clipboard, desktopCapturer, ipcMain, nativeImage, screen, shell } 
 import {
   IpcChannel,
   type AccessProofParts,
+  type ClipboardSignature,
   type ClipboardSnapshot,
   type InputEvent,
 } from '@orange-desk/shared'
@@ -152,6 +153,32 @@ export function registerIpcHandlers({
       }
     }
     return snapshot
+  })
+
+  // 轻量签名：会话期间每秒轮询用，避免把图片 base64 反复拷过 IPC。
+  ipcMain.handle(IpcChannel.ClipboardSignature, async (): Promise<ClipboardSignature> => {
+    const signature: ClipboardSignature = { text: clipboard.readText(), hasImage: false, hasHtml: false, fileNames: [] }
+    try {
+      signature.hasImage = !clipboard.readImage().isEmpty()
+    } catch {
+      // 剪贴板被占用时按无图片处理。
+    }
+    try {
+      signature.hasHtml = Boolean(clipboard.readHTML())
+    } catch {
+      // 富文本不可读时按无 HTML 处理。
+    }
+    const fileClipboard = clipboard as typeof clipboard & {
+      readFiles?: () => Array<{ path: string }>
+    }
+    if (!signature.text && typeof fileClipboard.readFiles === 'function') {
+      try {
+        signature.fileNames = (fileClipboard.readFiles?.() ?? []).map((file) => file.path)
+      } catch {
+        // 文件列表读取失败保持空数组。
+      }
+    }
+    return signature
   })
 
   ipcMain.handle(IpcChannel.ClipboardWrite, async (_event, snapshot: ClipboardSnapshot) => {

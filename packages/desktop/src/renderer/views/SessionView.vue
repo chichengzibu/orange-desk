@@ -57,7 +57,7 @@ const encryptionLabel = computed(() =>
   sessionStore.encrypted ? t('session.encrypted') : t('session.encrypting'),
 )
 
-const qualityLevelLabels = ['session.qualityEco', 'session.qualityBalanced', 'session.qualitySharp'] as const
+const qualityLevelLabels = ['session.qualityEco', 'session.qualityBalanced', 'session.qualitySharp', 'session.qualityUltra'] as const
 
 const adaptiveLabel = computed(() => {
   const level = sessionStore.qualityLevel
@@ -242,6 +242,38 @@ async function onFilePicked(event: Event): Promise<void> {
   input.value = ''
 }
 
+/** 文件拖拽：把文件拖到远端画面上松手即发送，和操作本机另一块屏幕一样无感。 */
+const dragActive = ref(false)
+
+function hasFiles(event: DragEvent): boolean {
+  return Array.from(event.dataTransfer?.types ?? []).includes('Files')
+}
+
+function onStageDragOver(event: DragEvent): void {
+  if (!canControl.value || !hasFiles(event)) return
+  event.preventDefault()
+  if (event.dataTransfer) event.dataTransfer.dropEffect = 'copy'
+  dragActive.value = true
+}
+
+function onStageDragLeave(event: DragEvent): void {
+  // 子元素间的 dragleave 会误报：relatedTarget 仍在舞台内时保持高亮。
+  const stage = event.currentTarget as HTMLElement | null
+  if (stage && event.relatedTarget instanceof Node && stage.contains(event.relatedTarget)) return
+  dragActive.value = false
+}
+
+async function onStageDrop(event: DragEvent): Promise<void> {
+  dragActive.value = false
+  if (!canControl.value) return
+  event.preventDefault()
+  const files = event.dataTransfer?.files
+  if (!files?.length) return
+  for (const file of Array.from(files).slice(0, 8)) {
+    await sessionStore.sendFile(file)
+  }
+}
+
 function formatSize(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`
@@ -316,7 +348,15 @@ onUnmounted(() => {
     </div>
 
     <template v-else>
-      <div ref="stageRef" class="stage card">
+      <div
+        ref="stageRef"
+        class="stage card"
+        :class="{ 'stage-drag-active': dragActive }"
+        @dragover="onStageDragOver"
+        @dragleave="onStageDragLeave"
+        @drop="onStageDrop"
+      >
+        <div v-if="dragActive" class="drag-overlay">{{ t('session.dropToSendFiles') }}</div>
         <template v-if="isController">
           <video
             v-if="sessionStore.connectionMode === 'p2p'"
@@ -379,12 +419,6 @@ onUnmounted(() => {
       <div class="toolbar card">
         <input ref="fileInput" class="visually-hidden" type="file" @change="onFilePicked" />
         <button class="btn btn-sm" :disabled="!isConnected" @click="fileInput?.click()">{{ t('session.sendFile') }}</button>
-        <button class="btn btn-sm" :disabled="!isConnected" @click="sessionStore.syncClipboard()">
-          {{ t('session.syncClipboardToPeer') }}
-        </button>
-        <button class="btn btn-sm" :disabled="!isConnected" @click="sessionStore.requestClipboard()">
-          {{ t('session.fetchPeerClipboard') }}
-        </button>
         <button
           v-if="sessionStore.connectionMode === 'relay' && isController"
           class="btn btn-sm"
@@ -492,11 +526,31 @@ onUnmounted(() => {
 }
 
 .stage {
+  position: relative;
   display: flex;
   flex: 1;
   flex-direction: column;
   min-height: 240px;
   overflow: hidden;
+}
+
+.stage-drag-active {
+  outline: 2px dashed var(--primary, #f97316);
+  outline-offset: -2px;
+}
+
+.drag-overlay {
+  position: absolute;
+  inset: 0;
+  z-index: 5;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(249, 115, 22, 0.12);
+  color: var(--primary, #f97316);
+  font-size: 18px;
+  font-weight: 600;
+  pointer-events: none;
 }
 
 .remote-video,

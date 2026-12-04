@@ -135,11 +135,60 @@ export const useSessionStore = defineStore('session', () => {
     qualityTimer = null
   }
 
+  // ---------- 剪贴板无感知自动同步 ----------
+  // 会话期间每秒比对本地剪贴板「签名」（不含图片负载），变化时自动全量
+  // 推送对端；收到对端内容后进入 1.2s 抑制窗并预置签名基线，防止回环。
+  // 首次采样只记基线不推送，避免把本机内容意外覆盖对端剪贴板。
+  let clipboardTimer: number | null = null
+  let lastClipboardSignature = ''
+  let clipboardSuppressUntil = 0
+
+  function clipboardSignatureKey(signature: {
+    text: string
+    hasImage: boolean
+    hasHtml: boolean
+    fileNames: string[]
+  }): string {
+    return `${signature.text.length}:${signature.text.slice(0, 256)}:${signature.hasImage ? 1 : 0}:${
+      signature.hasHtml ? 1 : 0
+    }:${signature.fileNames.join('|')}`
+  }
+
+  function startClipboardSync(): void {
+    stopClipboardSync()
+    lastClipboardSignature = ''
+    clipboardSuppressUntil = 0
+    clipboardTimer = window.setInterval(() => {
+      void (async () => {
+        if (!secureChannel || Date.now() < clipboardSuppressUntil) return
+        try {
+          const signature = await window.orangedesk.clipboard.signature()
+          const key = clipboardSignatureKey(signature)
+          if (!lastClipboardSignature) {
+            lastClipboardSignature = key
+            return
+          }
+          if (key === lastClipboardSignature) return
+          lastClipboardSignature = key
+          await pushClipboard()
+        } catch {
+          // 剪贴板被占用或通道未就绪时跳过本轮，下一轮再试。
+        }
+      })()
+    }, 1000)
+  }
+
+  function stopClipboardSync(): void {
+    if (clipboardTimer !== null) window.clearInterval(clipboardTimer)
+    clipboardTimer = null
+  }
+
   function clearResources(): void {
     clearFallbackTimer()
     clearUpgradeAbortTimer()
     stopUpgradeTimer()
     stopQualitySampling()
+    stopClipboardSync()
     // 使用 release 而非 stop，避免对端 reset 时再次广播 relay-stop 形成回环。
     relay?.release()
     relayCapture?.stop()
@@ -280,6 +329,14 @@ export const useSessionStore = defineStore('session', () => {
               hasHtml: Boolean(message.html),
               fileCount: message.files?.length ?? 0,
               at: Date.now(),
+            }
+            // 刚写入的内容就是本机剪贴板当前状态：抑制推送并预置签名基线，
+            // 防止「收到→写本机→签名变化→推回对端」的回环。
+            clipboardSuppressUntil = Date.now() + 1200
+            try {
+              lastClipboardSignature = clipboardSignatureKey(await window.orangedesk.clipboard.signature())
+            } catch {
+              lastClipboardSignature = ''
             }
           } catch (caught) {
             error.value = caught instanceof Error ? caught.message : t('store.clipboardWriteFailed')
@@ -425,6 +482,7 @@ export const useSessionStore = defineStore('session', () => {
       bufferedAmount: () => session.bufferedAmount,
     })
     startQualitySampling()
+    startClipboardSync()
     scheduleUpgrade()
   }
 
@@ -461,6 +519,7 @@ export const useSessionStore = defineStore('session', () => {
           clearFallbackTimer()
           state.value = 'connected'
           startQualitySampling()
+          startClipboardSync()
         } else if (next === 'failed') {
           const preference = useSettingsStore().connection.preference
           if (allowsRelay(preference)) activateRelay(role.value === 'controller')
@@ -567,6 +626,7 @@ export const useSessionStore = defineStore('session', () => {
       })
     }
     startQualitySampling()
+    startClipboardSync()
   }
 
   function abortUpgrade(reason: string, notify: boolean): void {

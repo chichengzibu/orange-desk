@@ -62,6 +62,17 @@ export interface ClipboardSnapshot {
   files?: ClipboardFile[]
 }
 
+/**
+ * 剪贴板轻量签名：不含图片 base64 等大负载，供会话期间每秒轮询，
+ * 只在签名变化时才做全量读取与推送，实现无感知自动同步。
+ */
+export interface ClipboardSignature {
+  text: string
+  hasImage: boolean
+  hasHtml: boolean
+  fileNames: string[]
+}
+
 /** 数据通道上的全部消息类型。 */
 export type DataChannelMessage =
   | { kind: 'input'; event: InputEvent }

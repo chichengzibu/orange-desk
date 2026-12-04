@@ -5,6 +5,7 @@ import {
   type AccessStatus,
   type AccessVerdict,
   type AppLocaleSetting,
+  type ClipboardSignature,
   type ClipboardSnapshot,
   type InputEvent,
   type SavedFileResult,
@@ -63,6 +64,7 @@ export interface OrangeDeskApi {
   clipboard: {
     read(): Promise<ClipboardSnapshot>
     write(snapshot: ClipboardSnapshot): Promise<void>
+    signature(): Promise<ClipboardSignature>
   }
   file: {
     save(filename: string, base64: string): Promise<SavedFileResult>
@@ -136,6 +138,7 @@ const api: OrangeDeskApi = {
   clipboard: {
     read: () => ipcRenderer.invoke(IpcChannel.ClipboardRead),
     write: (snapshot) => ipcRenderer.invoke(IpcChannel.ClipboardWrite, snapshot),
+    signature: () => ipcRenderer.invoke(IpcChannel.ClipboardSignature),
   },
   file: {
     save: (filename, base64) => ipcRenderer.invoke(IpcChannel.FileSave, { filename, base64 }),

@@ -90,11 +90,11 @@
 
 ### 自适应画质
 
-`AdaptiveQualityController` 是纯逻辑决策器，按 `ConnectionQuality`（模式、候选类型、RTT、码率）折算网络压力级数，结合画质偏好（流畅/均衡/清晰）得到目标等级 0–2，输出 `QualityTargets`（fps、JPEG 质量、最大宽度、码率上限）。
+`AdaptiveQualityController` 是纯逻辑决策器，按 `ConnectionQuality`（模式、候选类型、RTT、码率）折算网络压力级数，结合画质偏好（流畅/均衡/清晰/超清）得到目标等级 0–3，输出 `QualityTargets`（fps、JPEG 质量、最大宽度、码率上限）。最高等级由 `QUALITY_LEVELS.length` 推导，新增档位无需改动控制器。
 
 采用非对称滞回：1 次拥塞样本即可降档（低延迟优先），连续 4 次恢复样本才升一档，避免画质抖动。质量采样每 1 秒一次，仅在目标变化时下发：中继模式调用 `RelayCapture.applyTargets()`（帧率变化会重启定时器），P2P 模式同时调用 `CaptureService.applyTargets()`（`applyConstraints` 控制采集帧率与宽度）和 `PeerSession.setMaxBitrate()`（`RTCRtpSender.setParameters` 约束码率并设置 `degradationPreference: maintain-framerate`，拥塞时优先降分辨率保帧率）。会话页展示当前档位与实际参数。
 
-低延迟档的 P2P 帧率目标为 120（`QualityTargets.p2pFps`：流畅 15 / 均衡 30 / 低延迟高画质 120），采集侧 `applyTargets()` 取 `max(fps, p2pFps)` 作为 `frameRate` 上限，配合 120 fps 捕获上限，在高刷屏与低延迟档下可获得远超传统 30/60 fps 的流畅度；码率上限同步放宽，由 `setMaxBitrate()` 兜底防拥塞。
+P2P 直连帧率目标由 `QualityTargets.p2pFps` 给出（流畅 15 / 均衡 30 / 清晰 120 / 超清 144），采集侧 `applyTargets()` 取 `max(fps, p2pFps)` 作为 `frameRate` 上限，配合 144 fps 捕获硬上限，在高刷屏下可获得远超传统 30/60 fps 的流畅度；码率上限同步放宽（超清档 50Mbps），由 `setMaxBitrate()` 兜底防拥塞。超清档采集宽度 3840（4K），4K 吞吐依赖硬件编码——协商时 `PeerSession.preferHardwareFriendlyCodecs()` 把 H.265/H.264 排到 VP9/VP8 之前（Electron ≥33 起集成 HEVC/H.264 硬编：Windows Media Foundation / macOS VideoToolbox / Linux VAAPI），软编 VP8 在 4K 下会掉帧。
 
 ### 鼠标锁定与相对鼠标
 
@@ -157,6 +157,7 @@
 ## 扩展点
 
 - **中继优化**：连续帧差分编码、静态画面暂停发送以降低带宽；中继通道承载音频（当前仅 P2P 传音频）。
+- **HDR 传输**：当前 Electron 34（Chromium 132）无法走通 HDR——屏幕采集侧（`desktopCapturer`/`getUserMedia`）只输出 SDR（系统 tone-mapping 后），WebRTC 侧颜色空间 RTP 头扩展虽已存在，但 HDR 编码与采集轨 HDR 开关在 W3C webrtc-extensions #253（2026-06「On the road to HDR」）仍在讨论，MediaCapabilities 甚至对 `webrtc` 类型拒绝 HDR 字段。要做 HDR 只能脱离 WebRTC 视频链路：原生插件走 Windows Graphics Capture 取 HDR/PQ 帧 → NVENC/AMF Main10 硬编 → 自建传输（Parsec/Moonlight 式私有栈），属于视频核心重写，列为远期。4K144 与 4:4:4 色度同理超出 WebRTC 默认 4:2:0 的范围，需要相同路线。
 - **媒体流应用层加密**：在 `RTCPeerConnection` 之上使用 Insertable Streams（当前媒体依赖 DTLS-SRTP）。
 - **原生驱动跨平台统一**：把 PowerShell 桥接模式扩展到 macOS（CGEvent）与 Linux（XTest）；隐私屏的捕获排除（WDA）同理可映射到 macOS `CGShieldingWindowLevel`。
 - **分发自动化**：`electron-builder` 已配置三平台产物（Windows NSIS / macOS dmg / Linux AppImage+deb），自动更新已接入 electron-updater + GitHub Releases（上传需 `GH_TOKEN` 环境变量）；后续可接入代码签名消除 SmartScreen 警告。
