@@ -1,4 +1,4 @@
-// 验证本轮交付的像素图标、手柄映射、多屏负坐标、低延迟与剪贴板对齐能力。
+// 验证本轮交付的写实橘子图标、手柄映射、多屏负坐标、低延迟与剪贴板对齐能力。
 import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 
@@ -10,7 +10,7 @@ const check = (name, passed) => {
 }
 const read = (relative) => readFileSync(join(root, relative), 'utf8')
 
-// ---- 像素橘子图标 ----
+// ---- 写实手绘橘子图标 ----
 const iconPath = join(root, 'packages/desktop/assets/icon.png')
 const icoPath = join(root, 'packages/desktop/assets/icon.ico')
 check('窗口图标文件存在', existsSync(iconPath))
@@ -21,6 +21,7 @@ if (existsSync(iconPath)) {
     png.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10])),
   )
   check('图标为 256x256', png.readUInt32BE(16) === 256 && png.readUInt32BE(20) === 256)
+  check('图标为 RGBA 透明底', png[25] === 6)
 }
 check('多尺寸 ICO 存在', existsSync(icoPath))
 if (existsSync(icoPath)) {

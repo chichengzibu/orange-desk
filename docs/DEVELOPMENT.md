@@ -20,7 +20,7 @@
 | `npm run start:signaling` | 以构建产物启动信令服务 |
 | `npm run package:win` / `package:mac` / `package:linux` | electron-builder 生成 NSIS / DMG / AppImage+deb 安装包 |
 | `npm run clean` | 清理构建产物 |
-| `npm run verify` | 全量构建 + 284 项自动化检查（见下） |
+| `npm run verify` | 全量构建 + 285 项自动化检查（见下） |
 | `npm run verify:joint` | 连接**真实信令服务进程**，双端角色走完整链路并对照验证清单 |
 | `npm run verify:gui` | 自动拉起两个 Electron 实例，经 CDP 驱动真实界面完成连接 |
 | `npm run verify:display` | 拉起一个 Electron 实例，逐显示器枚举真实采集轨道并输出多屏目视清单 |
@@ -40,7 +40,7 @@
 | `verify-access.mjs` | 28 | 接入令牌、设备组隔离、双层限流、会话 id 唯一性、HMAC 证明与 `AccessGuard` 锁定/防重放 |
 | `verify-adaptive.mjs` | 28 | 画质档位、压力折算、非对称滞回、配置变更与中继收敛 |
 | `verify-trusted-device.mjs` | 13 | 已记住设备：密钥交换、持久化、验真、重放与篡改拒绝 |
-| `verify-user-features.mjs` | 46 | 像素图标、自启动、托盘常驻、手柄映射、多屏负坐标、低延迟参数、自动更新（electron-updater + GitHub Releases）、剪贴板富文本与文件 |
+| `verify-user-features.mjs` | 47 | 手绘橘子图标、自启动、托盘常驻、手柄映射、多屏负坐标、低延迟参数、自动更新（electron-updater + GitHub Releases）、剪贴板富文本与文件 |
 | `verify-wss.mjs` | 6 | TLS 证书加载、wss 握手与注册往返、TLS 端口拒绝明文、明文模式对照 |
 | `verify-privacy-package.mjs` | 30 | 隐私屏 IPC/遮挡窗/捕获排除/鼠标穿透/后台节流/快捷键/自动开关，electron-builder 目标与图标资产 |
 
@@ -86,7 +86,7 @@
 | --- | --- | --- |
 | 1 | `npm run typecheck` 无错误 | 三包 strict 模式 exit 0 |
 | 2 | `npm run build` 全部成功 | 主进程 / 预加载 / 渲染层产物齐全 |
-| 3 | `npm run verify` 284 项全部通过 | 14 个脚本，0 失败 |
+| 3 | `npm run verify` 285 项全部通过 | 14 个脚本，0 失败 |
 | 4 | 信令服务健康检查通过 | `/healthz` 返回 `{status:"ok",devices:0,sessions:0}` |
 | 5 | 两台客户端可互相发现 | 真机两端设备列表互含对方，信令状态均为 connected |
 | 6 | 配对码错误时连接被拒绝 | 真机：被控端弹窗 → 点允许 → 拒绝；服务会话数 0，控制端提示「配对码不正确」 |
@@ -110,9 +110,9 @@
 | 25 | 首次配对后自动记住设备 | 加密会话内交换 32 字节密钥；重启后仍可验真，重放/篡改被拒，移除即失效（13 项自动化） |
 | 26 | 后台常驻、托盘与开机自启动 | 关窗不退出、托盘唤起、Windows/macOS/Linux 登录项与设置页开关 |
 | 27 | 手柄键位映射 | 控制端 XInput/通用手柄翻译为键鼠事件，摇杆映射方向键与鼠标（默认关闭） |
-| 28 | 像素橘子图标 | 零依赖生成器产出 256 PNG / 多尺寸 ICO / SVG，用于窗口与托盘 |
+| 28 | 写实手绘橘子图标 | `scripts/make-icons.mjs` 从 `icon-master.png`（1024 源图）去水印、洪泛抠底、方形留白、区域均值缩放，产出 32/256/512/1024 PNG 与 7 帧 RGBA ICO，用于窗口/任务栏/托盘/安装包 |
 | 29 | 跨设备剪贴板文件与富文本 | 文本、PNG、HTML、文件列表；文件安全落盘并写入系统文件剪贴板 |
-| 30 | 像素橘子图标、多屏负坐标与低延迟 | 46 项用户需求对齐断言全通过，含虚拟屏坐标换算与 8ms/100ms 延迟参数 |
+| 30 | 手绘橘子图标、多屏负坐标与低延迟 | 47 项用户需求对齐断言全通过，含虚拟屏坐标换算与 8ms/100ms 延迟参数 |
 | 31 | 远端音频链路 | 捕获开关/默认开/环回失败回退/120fps 上限共 13 项捕获断言；控制端 recvonly 协商与音量同步 UI |
 | 32 | 相对鼠标与高刷档位 | 输入桥接 relmove 命令与 C# 分支断言；15/30/120 p2pFps 档位与 LEVEL_HIGH 5000kbps |
 | 33 | 信令 WSS/TLS | verify-wss 6 项：TLS 健康检查、wss 握手注册、明文拒绝、明文模式对照（自签测试证书） |

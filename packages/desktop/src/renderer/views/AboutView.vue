@@ -64,7 +64,6 @@ onMounted(async () => {
   width: 64px;
   height: 64px;
   margin-bottom: 16px;
-  image-rendering: pixelated;
 }
 
 .hero h1 {

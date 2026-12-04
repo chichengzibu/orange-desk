@@ -89,11 +89,10 @@ const statusTone = {
   -webkit-app-region: no-drag;
 }
 
-/* 左上角品牌标：与窗口/任务栏/托盘同一枚像素橘子 */
+/* 左上角品牌标：与窗口/任务栏/托盘同一枚写实手绘橘子 */
 .logo {
   width: 22px;
   height: 22px;
-  image-rendering: pixelated;
   -webkit-user-drag: none;
 }
 
