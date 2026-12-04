@@ -70,11 +70,12 @@ export class TrustedDeviceStore {
    * 被控端授权控制端：生成随机密钥并记住对方。
    * 返回的密钥必须通过已加密的数据通道发送给对端。
    */
-  grant(id: string, name: string, platform: string): string {
+  grant(id: string, name: string, platform: string, wolMac?: string): string {
     const existing = this.devices.find((device) => device.id === id)
     if (existing) {
       existing.name = name
       existing.platform = platform
+      if (wolMac) existing.wolMac = wolMac
       return existing.secret
     }
     const secret = createTrustSecret()
@@ -85,6 +86,7 @@ export class TrustedDeviceStore {
       secret,
       pairedAt: Date.now(),
       lastConnectedAt: 0,
+      ...(wolMac ? { wolMac } : {}),
     }
     this.devices.push(device)
     this.installGuard(device)
@@ -93,13 +95,14 @@ export class TrustedDeviceStore {
   }
 
   /** 控制端记住被控端：保存在加密会话内收到的共享密钥。 */
-  learn(id: string, name: string, platform: string, secret: string): void {
+  learn(id: string, name: string, platform: string, secret: string, wolMac?: string): void {
     if (!secret || typeof secret !== 'string') return
     const existing = this.devices.find((device) => device.id === id)
     if (existing) {
       existing.secret = secret
       existing.name = name
       existing.platform = platform
+      if (wolMac) existing.wolMac = wolMac
       this.installGuard(existing)
     } else {
       const device: TrustedDevice = {
@@ -109,10 +112,19 @@ export class TrustedDeviceStore {
         secret,
         pairedAt: Date.now(),
         lastConnectedAt: 0,
+        ...(wolMac ? { wolMac } : {}),
       }
       this.devices.push(device)
       this.installGuard(device)
     }
+    void this.persist().catch(() => {})
+  }
+
+  /** 对端上线上报新的唤醒 MAC 时刷新记录，不触碰其他字段。 */
+  setWakeMac(id: string, wolMac: string): void {
+    const device = this.devices.find((item) => item.id === id)
+    if (!device || !wolMac || device.wolMac === wolMac) return
+    device.wolMac = wolMac
     void this.persist().catch(() => {})
   }
 

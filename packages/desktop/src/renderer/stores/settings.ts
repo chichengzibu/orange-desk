@@ -13,6 +13,7 @@ import {
   type TurnServerConfig,
 } from '@orange-desk/shared'
 import { signaling, readSignalingUrl, SIGNALING_URL_KEY } from '../services/signaling'
+import { invalidateTurnGrant } from '../services/turn-grants'
 import type { DisplayBounds } from '../../preload/index'
 import {
   DEFAULT_GAMEPAD_MAPPING,
@@ -158,6 +159,8 @@ export const useSettingsStore = defineStore('settings', () => {
     const url = next.trim()
     if (!/^wss?:\/\//.test(url)) return
     localStorage.setItem(SIGNALING_URL_KEY, url)
+    // TURN 临时凭据按服务地址签发，换服后必须重新获取。
+    invalidateTurnGrant()
     signaling.setServerUrl(url)
   })
 
@@ -214,6 +217,8 @@ export const useSettingsStore = defineStore('settings', () => {
       const value = next.trim()
       if (value) localStorage.setItem(ACCESS_TOKEN_KEY, value)
       else localStorage.removeItem(ACCESS_TOKEN_KEY)
+      // TURN 临时凭据的签发同样依赖接入令牌。
+      invalidateTurnGrant()
       // 凭据变化需要重新注册才能生效。
       if (!suppressReconnect) signaling.reconnect()
     },

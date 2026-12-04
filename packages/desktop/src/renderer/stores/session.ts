@@ -39,6 +39,7 @@ import { RelaySession } from '../services/relay-session'
 import { SecureChannel, type WireTransport } from '../services/secure-channel'
 import { SessionCrypto } from '../services/session-crypto'
 import { signaling } from '../services/signaling'
+import { cachedTurnGrant, ensureTurnGrant } from '../services/turn-grants'
 import { t } from '../i18n'
 import { useDeviceStore } from './device'
 import { useSettingsStore } from './settings'
@@ -283,6 +284,7 @@ export const useSessionStore = defineStore('session', () => {
         hostName: deviceStore.local?.name,
         platform: deviceStore.local?.platform,
         secret,
+        ...(deviceStore.local?.wolMac ? { wolMac: deviceStore.local.wolMac } : {}),
       })
       if (!sent) {
         pendingTrustGrant = true
@@ -320,7 +322,8 @@ export const useSessionStore = defineStore('session', () => {
               (message.image?.length ?? 0) +
               (message.html?.length ?? 0) +
               (message.files?.reduce((sum, file) => sum + file.base64.length, 0) ?? 0)
-            if (payloadBytes > 32 * 1024 * 1024) {
+            // 接收上限与发送侧一致：单文件 32MB / 整体 64MB（base64 后约 85MB）。
+            if (payloadBytes > 64 * 1024 * 1024) {
               throw new Error(t('store.clipboardTooLarge'))
             }
             await window.orangedesk.clipboard.write({
@@ -371,6 +374,7 @@ export const useSessionStore = defineStore('session', () => {
               message.hostName ?? message.hostId,
               message.platform ?? 'unknown',
               message.secret,
+              message.wolMac,
             )
             .then(() => useDeviceStore().refreshTrusted())
         }
@@ -455,11 +459,32 @@ export const useSessionStore = defineStore('session', () => {
 
   function iceOptions() {
     const config = useSettingsStore().connection
+    const servers = buildIceServers(config)
+    // 服务端托管的 TURN（REST 临时凭据）：用户未手动配置 TURN 时自动注入，
+    // 凭据到期前已 prefetch 刷新；获取失败静默降级为仅 STUN。
+    const grant = cachedTurnGrant()
+    if (grant && !config.turn?.urls?.trim()) {
+      servers.push({ urls: grant.urls, username: grant.username, credential: grant.credential })
+    }
     return {
-      iceServers: buildIceServers(config),
+      iceServers: servers,
       iceTransportPolicy: config.icePolicy,
       iceCandidatePoolSize: config.candidatePoolSize,
     }
+  }
+
+  /** 发起/接受会话时预取 TURN 临时凭据；1.2 秒内未就绪则先按无 TURN 建连。 */
+  async function prefetchTurnGrant(): Promise<void> {
+    const settings = useSettingsStore()
+    // 用户自行配置了 TURN 时不做托管签发。
+    if (settings.connection.turn?.urls?.trim()) return
+    const deviceStore = useDeviceStore()
+    const deviceId = deviceStore.local?.id ?? ''
+    if (!deviceId) return
+    await Promise.race([
+      ensureTurnGrant(settings.signalingUrl, deviceId, settings.accessToken.trim()),
+      new Promise<void>((resolve) => window.setTimeout(resolve, 1_200)),
+    ])
   }
 
   /** 切换到中继模式；start 表示由本端发起，encryptedFrames 表示画面帧走加密数据通道。 */
@@ -798,6 +823,7 @@ export const useSessionStore = defineStore('session', () => {
       if (role.value !== 'controller' || state.value !== 'inviting') return
       state.value = 'connecting'
       await ensureCrypto()
+      await prefetchTurnGrant()
 
       const preference = useSettingsStore().connection.preference
       if (!allowsDirect(preference)) {
@@ -1000,6 +1026,8 @@ export const useSessionStore = defineStore('session', () => {
     attachHandlers()
     try {
       const settings = useSettingsStore()
+      // 与屏幕捕获并行预取 TURN 临时凭据，不额外增加建连延迟。
+      const turnPrefetch = prefetchTurnGrant()
       const sources = await captureService.getSources()
       const selected = sources.find((source) =>
         settings.captureSourceId
@@ -1032,6 +1060,7 @@ export const useSessionStore = defineStore('session', () => {
       }
 
       if (allowsDirect(settings.connection.preference)) {
+        await turnPrefetch
         peer = createPeer(request.sessionId, capture.stream)
       }
       signaling.send('session-accept', { sessionId: request.sessionId })

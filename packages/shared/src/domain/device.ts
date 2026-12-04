@@ -26,6 +26,11 @@ export interface DeviceInfo {
   /** 最近一次心跳时间戳（毫秒）。 */
   lastSeenAt: number
   capabilities: DeviceCapabilities
+  /**
+   * 有线网卡 MAC（12 位小写十六进制），供远程开机 WOL 使用。
+   * 被控端在线时随注册上报，服务端在设备离线后仍可据此通知同组设备唤醒。
+   */
+  wolMac?: string
 }
 
 /** 本机设备信息，包含不对外公开的配对码。 */

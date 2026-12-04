@@ -80,11 +80,16 @@ export interface OrangeDeskApi {
     list(): Promise<TrustedDeviceSummary[]>
     has(id: string): Promise<boolean>
     getSecret(id: string): Promise<string | null>
-    grant(id: string, name: string, platform: string): Promise<string>
-    learn(id: string, name: string, platform: string, secret: string): Promise<void>
+    grant(id: string, name: string, platform: string, wolMac?: string): Promise<string>
+    learn(id: string, name: string, platform: string, secret: string, wolMac?: string): Promise<void>
     verify(parts: AccessProofParts, proof: string): Promise<AccessVerdict>
     touch(id: string): Promise<void>
+    setWakeMac(id: string, wolMac: string): Promise<void>
     remove(id: string): Promise<void>
+  }
+  /** 远程开机（WOL）：主进程在局域网内代发魔术包。 */
+  wol: {
+    send(mac: string): Promise<{ ok: boolean; via: string[] }>
   }
   window: {
     minimize(): void
@@ -167,7 +172,11 @@ const api: OrangeDeskApi = {
     verify: (parts, proof) =>
       ipcRenderer.invoke(IpcChannel.TrustedVerify, { id: parts.controllerId, parts, proof }),
     touch: (id) => ipcRenderer.invoke(IpcChannel.TrustedTouch, id),
+    setWakeMac: (id, wolMac) => ipcRenderer.invoke(IpcChannel.TrustedSetWakeMac, { id, wolMac }),
     remove: (id) => ipcRenderer.invoke(IpcChannel.TrustedRemove, id),
+  },
+  wol: {
+    send: (mac) => ipcRenderer.invoke(IpcChannel.WolSend, { mac }),
   },
   window: {
     minimize: () => ipcRenderer.send(IpcChannel.WindowMinimize),

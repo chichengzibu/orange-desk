@@ -45,6 +45,10 @@ onMounted(() => {
       <span>{{ sessionStore.error }}</span>
       <button @click="sessionStore.dismissError()">×</button>
     </div>
+
+    <div v-if="deviceStore.wakeNotice" class="notice" role="status">
+      <span>{{ deviceStore.wakeNotice }}</span>
+    </div>
   </div>
 </template>
 
@@ -112,5 +116,21 @@ onMounted(() => {
   background: transparent;
   color: inherit;
   font-size: 18px;
+}
+
+.notice {
+  position: fixed;
+  right: 24px;
+  bottom: 24px;
+  z-index: 30;
+  display: flex;
+  align-items: center;
+  max-width: 420px;
+  padding: 12px 14px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--surface, #fff);
+  color: var(--text);
+  box-shadow: var(--shadow);
 }
 </style>

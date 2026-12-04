@@ -5,6 +5,7 @@ import {
   INVITE_RATE_WINDOW_MS,
   SIGNAL_RATE_LIMIT,
   SIGNAL_RATE_WINDOW_MS,
+  TURN_CREDENTIAL_TTL_SECONDS,
 } from '@orange-desk/shared'
 
 export interface ServerConfig {
@@ -26,6 +27,12 @@ export interface ServerConfig {
   /** 单设备每窗口允许的会话邀请数；0 表示不限流。 */
   inviteLimit?: number
   inviteWindowMs?: number
+  /** TURN 共享密钥：设置后开放 /turn-credentials，为客户端签发临时凭据。 */
+  turnSecret?: string
+  /** 下发的 TURN 端点列表，如 turn:203.0.113.5:3478?transport=udp。 */
+  turnUrls?: string[]
+  /** 临时凭据有效期（秒）。 */
+  turnTtlSeconds?: number
 }
 
 function parsePort(value: string | undefined, fallback: number): number {
@@ -45,6 +52,11 @@ export function loadConfig(): ServerConfig {
   const token = process.env.ORANGE_ACCESS_TOKEN?.trim()
   const tlsCert = process.env.ORANGE_TLS_CERT?.trim()
   const tlsKey = process.env.ORANGE_TLS_KEY?.trim()
+  const turnSecret = process.env.ORANGE_TURN_SECRET?.trim()
+  const turnUrls = (process.env.ORANGE_TURN_URLS ?? '')
+    .split(',')
+    .map((item) => item.trim())
+    .filter(Boolean)
   return {
     host: process.env.ORANGE_HOST ?? '0.0.0.0',
     port: parsePort(process.env.ORANGE_PORT, 7480),
@@ -58,5 +70,8 @@ export function loadConfig(): ServerConfig {
     rateWindowMs: SIGNAL_RATE_WINDOW_MS,
     inviteLimit: parseLimit(process.env.ORANGE_INVITE_LIMIT, INVITE_RATE_LIMIT),
     inviteWindowMs: INVITE_RATE_WINDOW_MS,
+    ...(turnSecret ? { turnSecret } : {}),
+    ...(turnUrls.length ? { turnUrls } : {}),
+    turnTtlSeconds: parseLimit(process.env.ORANGE_TURN_TTL, TURN_CREDENTIAL_TTL_SECONDS),
   }
 }

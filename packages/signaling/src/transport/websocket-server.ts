@@ -1,6 +1,7 @@
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http'
 import { createServer as createSecureServer, type Server as SecureServer } from 'node:https'
 import { readFileSync } from 'node:fs'
+import { createHmac } from 'node:crypto'
 import { WebSocket, WebSocketServer } from 'ws'
 import {
   createMessage,
@@ -8,16 +9,20 @@ import {
   ErrorCode,
   INVITE_RATE_WINDOW_MS,
   SIGNAL_RATE_WINDOW_MS,
+  TURN_CREDENTIAL_TTL_SECONDS,
+  buildTurnUsername,
   isAccessProof,
   isDeviceName,
   isGroupId,
   isPairingCode,
   isRecord,
+  normalizeMac,
   parseMessage,
   type DeviceInfo,
   type Message,
   type MessageType,
   type Platform,
+  type TurnCredentialGrant,
 } from '@orange-desk/shared'
 import type { ServerConfig } from '../config.js'
 import { DeviceRegistry } from '../registry/device-registry.js'
@@ -67,6 +72,10 @@ function parseDeviceInfo(value: unknown): DeviceInfo | null {
         ? { unattended: capabilities.unattended }
         : {}),
     },
+    // 唤醒 MAC 可选：非法值直接忽略，不使整条设备信息失效。
+    ...(typeof value.wolMac === 'string' && normalizeMac(value.wolMac)
+      ? { wolMac: normalizeMac(value.wolMac)! }
+      : {}),
   }
 }
 
@@ -97,6 +106,10 @@ export class SignalingServer {
         )
         return
       }
+      if (request.url?.startsWith('/turn-credentials')) {
+        this.handleTurnCredentials(request, response)
+        return
+      }
       response.writeHead(404)
       response.end()
     }
@@ -111,7 +124,54 @@ export class SignalingServer {
             requestHandler,
           )
         : createServer(requestHandler)
-    this.wss = new WebSocketServer({ server: this.httpServer })
+    // ws 默认 maxPayload 100 MiB 会截断放宽后的大剪贴板/文件消息（128MB 级 sealed 信封），
+    // 显式提高到 256 MiB；发送端渲染层与限流队列共同约束实际用量。
+    this.wss = new WebSocketServer({ server: this.httpServer, maxPayload: 256 * 1024 * 1024 })
+  }
+
+  /**
+   * TURN REST API：为已持有接入令牌的客户端签发临时 TURN 凭据。
+   * coturn 配 `use-auth-secret` + 同一共享密钥即可校验 HMAC-SHA1，
+   * 客户端不再保存长期 TURN 密码，凭据到期自动失效。
+   */
+  private handleTurnCredentials(request: IncomingMessage, response: ServerResponse): void {
+    if (!this.config.turnSecret || !this.config.turnUrls?.length) {
+      response.writeHead(503, { 'content-type': 'application/json' })
+      response.end(JSON.stringify({ error: 'TURN 凭据签发未启用' }))
+      return
+    }
+
+    const url = new URL(request.url ?? '/', 'http://localhost')
+    const token = url.searchParams.get('token') ?? ''
+    const deviceId = (url.searchParams.get('deviceId') ?? '').trim()
+    // 与 hello 相同的接入令牌校验；开放模式（无令牌）下不额外设卡。
+    if (this.config.accessToken && token !== this.config.accessToken) {
+      response.writeHead(401, { 'content-type': 'application/json' })
+      response.end(JSON.stringify({ error: '接入令牌无效' }))
+      return
+    }
+    if (!deviceId || deviceId.length > 128) {
+      response.writeHead(400, { 'content-type': 'application/json' })
+      response.end(JSON.stringify({ error: '设备标识不合法' }))
+      return
+    }
+
+    const ttlSeconds = this.config.turnTtlSeconds ?? TURN_CREDENTIAL_TTL_SECONDS
+    const username = buildTurnUsername(deviceId, ttlSeconds)
+    const credential = createHmac('sha1', this.config.turnSecret).update(username).digest('base64')
+    response.writeHead(200, {
+      'content-type': 'application/json',
+      // 凭据按设备签发，禁止缓存复用。
+      'cache-control': 'no-store',
+    })
+    response.end(
+      JSON.stringify({
+        urls: this.config.turnUrls,
+        username,
+        credential,
+        ttl: Math.floor(Date.now() / 1000) + ttlSeconds,
+      } satisfies TurnCredentialGrant),
+    )
   }
 
   start(): Promise<void> {
@@ -220,6 +280,12 @@ export class SignalingServer {
         break
       case 'relay-frame':
         this.forwardRelay(state, message)
+        break
+      case 'wol-request':
+        this.handleWolRequest(state, message)
+        break
+      case 'wol-status':
+        this.handleWolStatus(state, message)
         break
       case 'error':
         console.warn('[orangedesk] 客户端错误：', message.payload.message)
@@ -502,6 +568,86 @@ export class SignalingServer {
       return
     }
     this.send(target.socket, { ...message, from: this.requireDeviceId(state) })
+  }
+
+  /**
+   * 远程开机请求：服务端没有局域网访问能力，无法直接发魔术包，
+   * 校验通过后把 MAC 广播给同组的其他在线客户端，由它们在局域网内代发。
+   */
+  private handleWolRequest(state: ClientState, message: Extract<Message, { type: 'wol-request' }>): void {
+    const requesterId = this.requireDeviceId(state)
+    const targetId = message.payload.targetId
+    if (typeof targetId !== 'string' || targetId.length === 0) {
+      this.sendError(state, ErrorCode.BadRequest, '唤醒目标不合法', message.id)
+      return
+    }
+    if (targetId === requesterId) {
+      this.sendError(state, ErrorCode.BadRequest, '不能唤醒本设备', message.id)
+      return
+    }
+    // 复用邀请限流抑制对唤醒的滥用；唤醒本身低频，超限即丢弃。
+    if (!this.passInviteLimit(requesterId)) {
+      this.sendError(state, ErrorCode.RateLimited, '唤醒请求过于频繁，请稍后再试', message.id)
+      return
+    }
+
+    const record = this.devices.getWakeRecord(targetId)
+    if (!record) {
+      this.sendError(state, ErrorCode.DeviceOffline, '目标设备未登记唤醒地址，无法远程开机', message.id)
+      return
+    }
+    if (record.groupId !== state.groupId) {
+      this.sendError(state, ErrorCode.AccessDenied, '唤醒目标不在同一设备组', message.id)
+      return
+    }
+    if (this.devices.getEntry(targetId)) {
+      this.sendError(state, ErrorCode.BadRequest, '目标设备已在线，无需唤醒', message.id)
+      return
+    }
+
+    this.broadcast(
+      createMessage('wol-notify', {
+        mac: record.mac,
+        requesterId,
+        targetId,
+      }),
+      requesterId,
+      state.groupId,
+    )
+  }
+
+  /** 在线客户端回报唤醒结果，服务端转交请求方。 */
+  private handleWolStatus(state: ClientState, message: Extract<Message, { type: 'wol-status' }>): void {
+    const senderId = this.requireDeviceId(state)
+    const payload = message.payload
+    if (typeof payload.targetId !== 'string' || typeof payload.requesterId !== 'string') {
+      this.sendError(state, ErrorCode.BadRequest, '唤醒回执不合法', message.id)
+      return
+    }
+    if (payload.requesterId === senderId) {
+      this.sendError(state, ErrorCode.BadRequest, '唤醒回执目标无效', message.id)
+      return
+    }
+    const requester = this.devices.getEntry(payload.requesterId)
+    if (!requester || requester.groupId !== state.groupId) {
+      // 请求方可能已断开或不在同组，静默丢弃即可。
+      return
+    }
+    this.send(
+      requester.socket,
+      createMessage(
+        'wol-result',
+        {
+          targetId: payload.targetId,
+          ok: Boolean(payload.ok),
+          ...(Array.isArray(payload.via)
+            ? { via: payload.via.filter((item): item is string => typeof item === 'string') }
+            : {}),
+          ...(typeof payload.reason === 'string' ? { reason: payload.reason } : {}),
+        },
+        { from: senderId },
+      ),
+    )
   }
 
   private handleDisconnect(state: ClientState): void {

@@ -4,16 +4,20 @@ import {
   generateId,
   generatePairingCode,
   isDeviceName,
+  isValidMac,
   type DeviceInfo,
   type LocalDevice,
   type Platform,
 } from '@orange-desk/shared'
 import { msg } from '../locale.js'
+import { collectWakeMac } from './wol-sender.js'
 
 interface IdentityFile {
   id: string
   name: string
   pairingCode: string
+  /** 上次启动时采集的有线网卡 MAC，供离线设备远程开机（WOL）。 */
+  wolMac?: string
 }
 
 export interface IdentityEnvironment {
@@ -66,6 +70,9 @@ export class DeviceIdentity {
           id: parsed.id,
           name: parsed.name.trim(),
           pairingCode: parsed.pairingCode as string,
+          ...(typeof parsed.wolMac === 'string' && isValidMac(parsed.wolMac)
+            ? { wolMac: parsed.wolMac }
+            : {}),
         }
         return this.data
       }
@@ -82,6 +89,15 @@ export class DeviceIdentity {
     return this.data
   }
 
+  /** 每次进程启动刷新一次唤醒 MAC；换网卡或换网口后自动更新。 */
+  private async refreshWakeMac(): Promise<void> {
+    const identity = await this.load()
+    const collected = collectWakeMac()
+    if (!collected || collected === identity.wolMac) return
+    identity.wolMac = collected
+    await this.persist()
+  }
+
   private async persist(): Promise<void> {
     if (!this.data) return
     await fs.mkdir(this.env.userDataPath, { recursive: true })
@@ -89,6 +105,7 @@ export class DeviceIdentity {
   }
 
   async getLocalDevice(): Promise<LocalDevice> {
+    await this.refreshWakeMac()
     const identity = await this.load()
     const device: DeviceInfo = {
       id: identity.id,
@@ -104,6 +121,7 @@ export class DeviceIdentity {
         clipboard: true,
         unattended: this.env.isUnattendedEnabled?.() ?? false,
       },
+      ...(identity.wolMac ? { wolMac: identity.wolMac } : {}),
     }
     return { ...device, pairingCode: identity.pairingCode }
   }

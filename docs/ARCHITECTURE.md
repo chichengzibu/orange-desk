@@ -138,11 +138,19 @@ P2P 直连帧率目标由 `QualityTargets.p2pFps` 给出（流畅 15 / 均衡 30
 
 ### 剪贴板
 
-主进程 IPC 返回 `{ text, image?, html?, files? }` 快照：文本用 `clipboard.readText`，图片用 `clipboard.readImage().toPNG()` 转 base64，富文本用 `readHTML/writeHTML`，文件列表用 `readFiles()` 读取并 base64 编码；写入时反向还原 `nativeImage`，文件经 `saveReceivedFile()` 安全落盘后以 `FileNameW` 格式写回系统剪贴板。渲染层把快照展开为 `clipboard` 消息，整体限制 32 MB、单文件 16 MB、每次最多 8 个文件。会话 store 记录 `lastClipboardReceived`（文本、图片、HTML、文件数与时间），用于区分“本机系统剪贴板已变”与“远端消息确实到达”。
+主进程 IPC 返回 `{ text, image?, html?, files? }` 快照：文本用 `clipboard.readText`，图片用 `clipboard.readImage().toPNG()` 转 base64，富文本用 `readHTML/writeHTML`，文件列表用 `readFiles()` 读取并 base64 编码；写入时反向还原 `nativeImage`，文件经 `saveReceivedFile()` 安全落盘后以 `FileNameW` 格式写回系统剪贴板。渲染层把快照展开为 `clipboard` 消息，整体限制 64 MB、单文件 32 MB（sealed 信封 base64 后约 85 MB，落在 WebRTC 单消息与中继 ws 限额内），每次最多 8 个文件；更大文件走拖拽/文件面板的分片传输（200 MB、断点续传）。会话 store 记录 `lastClipboardReceived`（文本、图片、HTML、文件数与时间），用于区分“本机系统剪贴板已变”与“远端消息确实到达”。
 
 ### 被控端隐私屏
 
 会话建立（被控端角色）后默认自动开启隐私屏：主进程 `PrivacyCoverService` 在**每个显示器**上创建无边框置顶 `BrowserWindow`（`setAlwaysOnTop(true, 'screen-saver')`、`frame: false`、`skipTaskbar`、`focusable: false`，页面为内置 data URL，显示当前远端会话提示）。遮挡只防“看”不防“操作”：`setIgnoreMouseEvents(true)` 让远端注入的鼠标事件穿透遮挡窗命中真实桌面。关键在于「旁人看到遮挡页、远端仍看到真实桌面」：Windows 10 19041+ 通过 PowerShell P/Invoke 调 `SetWindowDisplayAffinity(HWND, WDA_EXCLUDEFROMCAPTURE=17)`（旧构建回退 16），使遮挡窗口对本机屏幕捕获不可见，因此 `desktopCapturer` 采到的仍是真实桌面；`excludeFromCapture()` 同步返回结果，失败时共享屏上的遮挡自动撤销（否则会直接进入远端画面），退化为只遮挡未共享显示器。非 Windows 平台无法做到捕获排除，创建阶段即跳过被采集显示器（`capturedDisplayId`）。主窗口 `backgroundThrottling: false`：被遮挡后 Chromium 会把窗口判定为 occluded，若保留后台节流，中继模式的帧采集（renderer `setInterval` + canvas）会停摆、远端画面冻结——该回归已在 GUI 联调中实测并修复。`CommandOrControl+Alt+P` 全局快捷键与托盘菜单可随时切换；状态经 `PrivacySet`/`PrivacyGet` IPC 暴露给渲染层，会话页有手动开关按钮，`orangedesk.privacyScreen` 设置项持久化默认开启，会话结束（被控端 `reset()`）自动关闭。状态文本经 HTML 转义后注入遮挡页，防注入。
+
+### 远程开机（WOL）
+
+对标 UU 远程开机：被控端在线时随 `hello` 上报网卡 MAC（`DeviceInfo.wolMac`，12 位小写 hex，主进程 `device-identity` 从首个已分配 IPv4 的非内部网卡采集并缓存于 `identity.json`）。服务端 `DeviceRegistry` 维护 `wakeRecords`（设备 id → { mac, groupId, seenAt }，注册/断开/超时清扫都会写入，TTL 30 天），因此设备离线后仍能查到唤醒地址。控制端对**离线**设备点「远程开机」发 `wol-request{targetId}`；服务端校验目标不同组拒绝、无 MAC 记录拒绝、已在线拒绝，并复用邀请限流，然后把 MAC `broadcast('wol-notify')` 给同组的其他在线客户端——信令服务器没有局域网能力，魔术包由同网段的在线客户端代发（与 UU 同理）。收到 `wol-notify` 的客户端主进程用 `dgram` 发送 102 字节魔术包（`shared/utils/wake-on-lan.ts` 构造：6×FF + 16×MAC）到 `255.255.255.255` 与本机 IP 的 /8 /16 /24 定向广播，目标端口 9 和 7；回报 `wol-status` → 服务端校验请求方在线同组后转 `wol-result`，控制端显示唤醒结果。限制：目标机 BIOS/网卡需开启 WOL，且至少有一台同局域网的 OrangeDesk 设备在线代发。
+
+### TURN 临时凭据（TURN REST API）
+
+服务端 `GET /turn-credentials?deviceId=&token=`（与 `hello` 同一 `ORANGE_ACCESS_TOKEN` 校验）按 Google TURN REST 草案签发临时凭据：`username = <过期Unix秒>:<设备id>`、`credential = base64(HMAC-SHA1(ORANGE_TURN_SECRET, username))`，TTL 默认 12 小时（`ORANGE_TURN_TTL`），响应 `cache-control: no-store`。coturn 配 `--use-auth-secret --static-auth-secret=<同一密钥>` 即可在分配中继时自行校验，凭据到期自动失效，不再需要分发长期 TURN 密码。客户端渲染层 `services/turn-grants.ts` 缓存凭据（按 `username` 时间戳判过期、并发请求去重、信令地址/令牌变更时作废），在会话接受与邀请建立前预取（1.2 秒超时静默降级），`iceOptions()` 在用户未手动配置 TURN 时自动注入——用户只需填信令地址。手动配置的 TURN 优先于托管凭据；未启用 TURN 托管时接口返回 503，客户端回退纯 P2P/中继。
 
 ### 安全边界
 
@@ -163,4 +171,4 @@ P2P 直连帧率目标由 `QualityTargets.p2pFps` 给出（流畅 15 / 均衡 30
 - **媒体流应用层加密**：在 `RTCPeerConnection` 之上使用 Insertable Streams（当前媒体依赖 DTLS-SRTP）。
 - **原生驱动跨平台统一**：把 PowerShell 桥接模式扩展到 macOS（CGEvent）与 Linux（XTest）；隐私屏的捕获排除（WDA）同理可映射到 macOS `CGShieldingWindowLevel`。
 - **分发自动化**：`electron-builder` 已配置三平台产物（Windows NSIS / macOS dmg / Linux AppImage+deb），自动更新已接入 electron-updater + GitHub Releases（上传需 `GH_TOKEN` 环境变量）；后续可接入代码签名消除 SmartScreen 警告。
-- ** TURN 托管**：docker-compose 内置 coturn（长期静态凭据），可扩展为 REST API 临时凭据与多区域 relay 池。
+- **TURN 托管**（已实现）：信令服务内置 TURN REST API（`GET /turn-credentials?deviceId=&token=`），按 Google TURN REST 草案用 HMAC-SHA1 签发 `过期秒:设备id` / 临时密码，coturn 配 `--use-auth-secret` + 同一 `ORANGE_TURN_SECRET` 即可校验；客户端在会话建立前自动领取并缓存（12 小时、并发去重、1.2 秒超时静默降级），只需填信令地址。后续可扩展多区域 relay 池。

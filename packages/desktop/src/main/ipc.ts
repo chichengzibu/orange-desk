@@ -17,6 +17,7 @@ import type { PrivacyCoverService } from './services/privacy-cover.js'
 import type { UpdateService } from './services/update-service.js'
 import { getMainWindow } from './window.js'
 import { saveReceivedFile } from './services/file-save.js'
+import { sendMagicPackets } from './services/wol-sender.js'
 import { msg, setLocaleSetting } from './locale.js'
 
 export interface IpcDependencies {
@@ -80,6 +81,7 @@ export function registerIpcHandlers({
       record.id,
       typeof record.name === 'string' ? record.name : record.id,
       typeof record.platform === 'string' ? record.platform : 'unknown',
+      typeof record.wolMac === 'string' ? record.wolMac : undefined,
     )
   })
   ipcMain.handle(IpcChannel.TrustedLearn, (_event, request: unknown) => {
@@ -97,6 +99,7 @@ export function registerIpcHandlers({
       typeof record.name === 'string' ? record.name : record.id,
       typeof record.platform === 'string' ? record.platform : 'unknown',
       record.secret,
+      typeof record.wolMac === 'string' ? record.wolMac : undefined,
     )
   })
   ipcMain.handle(IpcChannel.TrustedVerify, async (_event, request: unknown) => {
@@ -109,6 +112,12 @@ export function registerIpcHandlers({
   })
   ipcMain.handle(IpcChannel.TrustedRemove, (_event, id: unknown) => {
     if (typeof id === 'string') trusted.remove(id)
+  })
+  ipcMain.handle(IpcChannel.TrustedSetWakeMac, (_event, request: unknown) => {
+    const record = (request && typeof request === 'object' ? request : {}) as Record<string, unknown>
+    if (typeof record.id === 'string' && typeof record.wolMac === 'string') {
+      trusted.setWakeMac(record.id, record.wolMac)
+    }
   })
 
   ipcMain.handle(IpcChannel.InputAvailable, () => ({
@@ -146,7 +155,9 @@ export function registerIpcHandlers({
             name: basename(file.path),
             base64: readFileSync(file.path).toString('base64'),
           }))
-          .filter((file) => file.base64.length <= 16 * 1024 * 1024)
+          // 单文件 32MB：sealed 信封再经 base64 约放大 57MB，落在 WebRTC
+          // 单消息与中继 ws 限额内；更大文件应走拖拽分片传输（200MB、可续传）。
+          .filter((file) => file.base64.length <= 32 * 1024 * 1024)
         if (files.length) snapshot.files = files
       } catch {
         // 文件读取失败不影响其他格式。
@@ -229,6 +240,18 @@ export function registerIpcHandlers({
       throw new Error(msg('ipc.fileSaveRequestInvalid'))
     }
     return saveReceivedFile(process.env.ORANGE_DOWNLOAD_DIR || app.getPath('downloads'), record.filename, record.base64)
+  })
+
+  // 远程开机：主进程用 UDP 在局域网内代发魔术包，返回实际送达的广播地址。
+  ipcMain.handle(IpcChannel.WolSend, async (_event, request: unknown) => {
+    const record = (request && typeof request === 'object' ? request : {}) as Record<string, unknown>
+    if (typeof record.mac !== 'string') return { ok: false, via: [] as string[] }
+    try {
+      const via = await sendMagicPackets(record.mac)
+      return { ok: via.length > 0, via }
+    } catch {
+      return { ok: false, via: [] as string[] }
+    }
   })
 
   ipcMain.handle(IpcChannel.AppGetInfo, () => ({

@@ -117,6 +117,14 @@ async function refreshCode(): Promise<void> {
           <button class="btn btn-sm" :disabled="device.status !== 'online'" @click="connectRemembered(device)">
             {{ t('deviceList.connect') }}
           </button>
+          <button
+            v-if="device.status !== 'online' && deviceStore.canWake(device)"
+            class="btn btn-sm"
+            :title="t('deviceList.wolHint')"
+            @click="deviceStore.requestWake(device)"
+          >
+            {{ t('deviceList.wol') }}
+          </button>
           <button class="btn btn-sm btn-ghost" :title="t('deviceList.forgetTitle')" @click="forgetDevice(device)">
             {{ t('deviceList.forget') }}
           </button>

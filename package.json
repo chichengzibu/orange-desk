@@ -1,6 +1,6 @@
 {
   "name": "orange-desk",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "private": true,
   "description": "Orange Desk - 开源、安全、跨平台的远程桌面",
   "license": "MIT",
@@ -20,7 +20,7 @@
     "package:win": "npm run dist:win -w @orange-desk/desktop",
     "package:mac": "npm run dist:mac -w @orange-desk/desktop",
     "package:linux": "npm run dist:linux -w @orange-desk/desktop",
-    "verify": "npm run build --workspaces --if-present && node scripts/verify-signaling.mjs && node scripts/verify-transfer.mjs && node scripts/verify-capture.mjs && tsx scripts/verify-file-transfer.mjs && tsx scripts/verify-relay.mjs && tsx scripts/verify-crypto.mjs && tsx scripts/verify-resume.mjs && tsx scripts/verify-input-bridge.mjs && node scripts/verify-access.mjs && node scripts/verify-adaptive.mjs && tsx scripts/verify-trusted-device.mjs && tsx scripts/verify-user-features.mjs && tsx scripts/verify-wss.mjs && tsx scripts/verify-privacy-package.mjs",
+    "verify": "npm run build --workspaces --if-present && node scripts/verify-signaling.mjs && node scripts/verify-transfer.mjs && node scripts/verify-capture.mjs && tsx scripts/verify-file-transfer.mjs && tsx scripts/verify-relay.mjs && tsx scripts/verify-crypto.mjs && tsx scripts/verify-resume.mjs && tsx scripts/verify-input-bridge.mjs && node scripts/verify-access.mjs && node scripts/verify-adaptive.mjs && tsx scripts/verify-trusted-device.mjs && tsx scripts/verify-user-features.mjs && tsx scripts/verify-wss.mjs && tsx scripts/verify-privacy-package.mjs && tsx scripts/verify-wol-turn.mjs",
     "verify:joint": "node scripts/verify-joint.mjs",
     "verify:gui": "node scripts/verify-gui-joint.mjs",
     "clean": "node scripts/clean.mjs",

@@ -20,7 +20,7 @@
 | `npm run start:signaling` | 以构建产物启动信令服务 |
 | `npm run package:win` / `package:mac` / `package:linux` | electron-builder 生成 NSIS / DMG / AppImage+deb 安装包 |
 | `npm run clean` | 清理构建产物 |
-| `npm run verify` | 全量构建 + 338 项自动化检查（见下） |
+| `npm run verify` | 全量构建 + 354 项自动化检查（见下） |
 | `npm run verify:joint` | 连接**真实信令服务进程**，双端角色走完整链路并对照验证清单 |
 | `npm run verify:gui` | 自动拉起两个 Electron 实例，经 CDP 驱动真实界面完成连接 |
 | `npm run verify:display` | 拉起一个 Electron 实例，逐显示器枚举真实采集轨道并输出多屏目视清单 |
@@ -43,6 +43,7 @@
 | `verify-user-features.mjs` | 67 | 手绘橘子图标、自启动、托盘常驻、手柄映射与键位预设、多屏负坐标、低延迟参数、自动更新（electron-updater + GitHub Releases）、无感知剪贴板同步、拖拽即传文件、4K144 超清档与硬件编码优先协商 |
 | `verify-wss.mjs` | 6 | TLS 证书加载、wss 握手与注册往返、TLS 端口拒绝明文、明文模式对照 |
 | `verify-privacy-package.mjs` | 47 | 隐私屏 IPC/遮挡窗/WDA 回读校验/捕获排除/鼠标穿透/后台节流/快捷键/自动开关/防窥双模式/自定义屏保图片/全屏沉浸/国内 STUN，electron-builder 目标与图标资产 |
+| `verify-wol-turn.mjs` | 16 | 远程开机：魔术包结构、MAC 归一化、定向广播、离线 MAC 记忆、wol-request→wol-notify 转发、wol-status→wol-result 回执、在线/未登记/跨组拒绝；TURN REST：HMAC 凭据签发与校验、令牌 401、超长 400、no-store、未启用 503、username 过期判定 |
 
 信令服务环境变量：
 
@@ -54,6 +55,9 @@
 | `ORANGE_RATE_LIMIT` | `120` | 单连接每秒消息数，`0` 关闭 |
 | `ORANGE_INVITE_LIMIT` | `10` | 单设备每分钟邀请数，`0` 关闭 |
 | `ORANGE_TLS_CERT` / `ORANGE_TLS_KEY` | 空 | 齐备时以 wss 启动（生产部署见 [DEPLOYMENT.md](./DEPLOYMENT.md)） |
+| `ORANGE_TURN_SECRET` | 空 | 设置后启用 `/turn-credentials` 临时凭据签发（coturn `--static-auth-secret` 填同值） |
+| `ORANGE_TURN_URLS` | 空 | 逗号分隔的 TURN 服务器地址，随临时凭据下发给客户端 |
+| `ORANGE_TURN_TTL` | `43200` | 临时凭据有效期（秒） |
 
 健康检查：`GET http://127.0.0.1:7480/healthz`（TLS 模式用 `https://`），返回 `{ status, devices, sessions, secured, tls }`，不回显令牌。
 
@@ -86,7 +90,7 @@
 | --- | --- | --- |
 | 1 | `npm run typecheck` 无错误 | 三包 strict 模式 exit 0 |
 | 2 | `npm run build` 全部成功 | 主进程 / 预加载 / 渲染层产物齐全 |
-| 3 | `npm run verify` 338 项全部通过 | 14 个脚本，0 失败 |
+| 3 | `npm run verify` 354 项全部通过 | 15 个脚本，0 失败 |
 | 4 | 信令服务健康检查通过 | `/healthz` 返回 `{status:"ok",devices:0,sessions:0}` |
 | 5 | 两台客户端可互相发现 | 真机两端设备列表互含对方，信令状态均为 connected |
 | 6 | 配对码错误时连接被拒绝 | 真机：被控端弹窗 → 点允许 → 拒绝；服务会话数 0，控制端提示「配对码不正确」 |
@@ -122,6 +126,8 @@
 | 37 | 多显示器真机枚举 | `verify:display` 7 项：逐源稳定标识、缩略图、物理边界、真实轨道分辨率一致（当前真机单屏，多屏差异项 SKIP 待现场复跑） |
 | 38 | 4K144 超清档与硬件编码 | `ultra` 档（3840 宽 / p2pFps 144 / 50Mbps）、捕获上限 144、H.265/H.264/AV1 编码优先协商、四档自适应；HDR 经核验当前 WebRTC 栈不可行（采集仅 SDR），路线见 ARCHITECTURE 扩展点 |
 | 39 | 无感知剪贴板与拖拽即传 | 会话期签名轮询自动双向同步（防回环抑制窗），手动推送/拉取按钮移除；文件拖到画面即发送（最多 8 个）带高亮提示层 |
+| 40 | 远程开机（WOL） | verify-wol-turn 前 12 项：魔术包 102B 结构、MAC 归一化、/8 /16 /24 定向广播、注册/断开/清扫的离线 MAC 记忆（TTL 30 天）、wol-request→wol-notify 同组转发、wol-status→wol-result 回执保留代发方身份、在线目标/未登记 MAC/跨组请求三类拒绝；真机代发需目标机开启网卡 WOL 且有同网段在线设备，待现场复跑 |
+| 41 | TURN 临时凭据 | verify-wol-turn 后 4 项：HMAC-SHA1 凭据与 coturn use-auth-secret 互操作格式、no-store、令牌 401、超长 deviceId 400、未启用 503 降级；客户端预取缓存与 1.2s 超时降级为代码路径断言 |
 | 40 | 游戏键位预设 | `game-presets.ts` 内置通用/FPS/赛车/动作/平台跳跃五套预设，设置页一键套用并保留手柄开关状态 |
 | 41 | v0.1.0 发布到 GitHub Releases | `electron-builder --publish always` 产出 `orange-desk-0.1.0-win-x64.exe`（84.5 MiB）+ blockmap + `latest.yml`（SHA-512），tag `v0.1.0` 指向 `6cca776`；客户端 electron-updater 可检测并增量更新（blockmap） |
 | 42 | 隐私屏防窥 V2（对标 UU） | WDA 静默失败根因修复：遮挡窗隐藏创建 → `GetWindowDisplayAffinity` 回读校验（PowerShell 输出 `WDA-OK` 才显示）→ 校验失败只遮未共享屏，**控制端永不在远端看到遮挡**；UU 式双模式：隐私屏保（屏保级遮挡页：时钟/渐变/自定义 JPG/PNG ≤5MB）与关闭显示屏（`SC_MONITORPOWER` 2/1，退出会话自动点亮）；被控端工具栏「立即熄屏」 |

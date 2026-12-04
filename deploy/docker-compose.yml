@@ -1,10 +1,11 @@
 # Orange Desk生产部署：信令服务（wss）+ coturn TURN 中继。
 # 用法：
-#   1. 修改 ORANGE_ACCESS_TOKEN、TURN 用户名/密码/域名与证书挂载路径
+#   1. 修改 ORANGE_ACCESS_TOKEN、TURN 密钥/域名与证书挂载路径
 #   2. docker compose up -d --build
-#   3. 客户端设置页填入：
+#   3. 客户端设置页只需填：
 #        信令地址  wss://<公网IP>:7480（+ 接入令牌）
-#        TURN 地址 turn:<公网IP>:3478，用户名/密码与下方 --user 一致
+#      TURN 无需手动配置：客户端自动向 /turn-credentials 领取临时凭据。
+#      （不放心自动签发时，也可在客户端手动填 turn:<公网IP>:3478 + 下方静态用户）
 services:
   signaling:
     build:
@@ -22,6 +23,11 @@ services:
       # 挂载证书后启用 wss；两个变量必须同时提供
       ORANGE_TLS_CERT: /etc/orangedesk/tls/fullchain.pem
       ORANGE_TLS_KEY: /etc/orangedesk/tls/privkey.pem
+      # TURN 托管：与 coturn --static-auth-secret 相同即启用临时凭据签发
+      ORANGE_TURN_SECRET: "change-me-to-another-long-random-secret"
+      ORANGE_TURN_URLS: "turn:turn.example.com:3478?transport=udp"
+      # 可选：临时凭据有效期（秒），默认 43200（12 小时）
+      # ORANGE_TURN_TTL: "43200"
     volumes:
       # 用 Let's Encrypt 或自签证书替换（目录内放 fullchain.pem / privkey.pem）
       - ./tls:/etc/orangedesk/tls:ro
@@ -33,9 +39,12 @@ services:
     # TURN 需要直接收发 UDP，host 网络最稳妥（避免 NAT 下端口映射破坏候选地址）
     network_mode: host
     command:
-      # 长期静态凭据（与客户端 TURN 设置的 username/credential 对应）
       - --listening-port=3478
       - --realm=turn.example.com
+      # 临时凭据模式：与信令服务 ORANGE_TURN_SECRET 一致，凭据到期自动失效
+      - --use-auth-secret
+      - --static-auth-secret=change-me-to-another-long-random-secret
+      # 兜底静态凭据（客户端手动在设置页填 TURN 时使用；不需要可删除本行）
       - --user=orange:turn.example.com:change-me-to-a-turn-password
       - --min-port=49160
       - --max-port=49200

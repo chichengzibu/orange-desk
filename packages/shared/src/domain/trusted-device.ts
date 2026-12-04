@@ -13,6 +13,8 @@ export interface TrustedDevice {
   pairedAt: number
   /** 最近一次成功连接的时间戳。 */
   lastConnectedAt: number
+  /** 对端最近上报的唤醒 MAC，用于对方离线时远程开机。 */
+  wolMac?: string
 }
 
 /** 暴露给渲染层的摘要，不含密钥内容。 */

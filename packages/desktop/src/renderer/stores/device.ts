@@ -9,6 +9,7 @@ import type {
 } from '@orange-desk/shared'
 import { signaling } from '../services/signaling'
 import type { ConnectionStatus } from '../services/signaling-client'
+import { t } from '@/i18n'
 import { useSettingsStore } from './settings'
 
 /** 构造注册消息；配对码只在本地使用，绝不发送。 */
@@ -29,7 +30,19 @@ export const useDeviceStore = defineStore('device', () => {
   /** 已记住的设备；即使当前离线也保留在列表中。 */
   const trusted = ref<TrustedDeviceSummary[]>([])
   const status = ref<ConnectionStatus>('disconnected')
+  /** 远程开机结果提示，由 App.vue 渲染，自动消失。 */
+  const wakeNotice = ref('')
+  let wakeNoticeTimer: number | null = null
   let handlersAttached = false
+
+  function showWakeNotice(text: string): void {
+    wakeNotice.value = text
+    if (wakeNoticeTimer !== null) window.clearTimeout(wakeNoticeTimer)
+    wakeNoticeTimer = window.setTimeout(() => {
+      wakeNotice.value = ''
+      wakeNoticeTimer = null
+    }, 6_000)
+  }
 
   /** 在线设备优先，离线时用已记住的设备信息补齐，保证“添加一次长期可见”。 */
   function mergeDevices(online: DeviceInfo[]): void {
@@ -51,6 +64,7 @@ export const useDeviceStore = defineStore('device', () => {
         status: 'offline',
         lastSeenAt: remembered.lastConnectedAt,
         capabilities: { remoteControl: true, fileTransfer: true, clipboard: true },
+        ...(remembered.wolMac ? { wolMac: remembered.wolMac } : {}),
       })
     }
     devices.value = merged
@@ -70,6 +84,7 @@ export const useDeviceStore = defineStore('device', () => {
 
     signaling.on('device-list', (message) => {
       mergeDevices(message.payload.devices)
+      void syncWakeMacs(message.payload.devices)
     })
 
     signaling.on('device-update', (message) => {
@@ -79,9 +94,72 @@ export const useDeviceStore = defineStore('device', () => {
       )
       if (deviceStatus === 'online' && device && device.id !== local.value?.id) {
         online.push(device)
+        if (device.wolMac) void window.orangedesk.trusted?.setWakeMac(device.id, device.wolMac)
       }
       mergeDevices(online)
     })
+
+    // 同组在线客户端代发魔术包后，服务端把结果转回这里。
+    signaling.on('wol-result', (message) => {
+      const target = devices.value.find((item) => item.id === message.payload.targetId)
+      const name = target?.name ?? message.payload.targetId
+      if (message.payload.ok) {
+        showWakeNotice(t('deviceList.wolSent', { name }))
+      } else {
+        showWakeNotice(t('deviceList.wolFailed', { name }))
+      }
+    })
+
+    // 服务端把别的控制端的唤醒请求广播过来：本机在局域网内代发魔术包。
+    signaling.on('wol-notify', (message) => {
+      const { mac, requesterId, targetId } = message.payload
+      void window.orangedesk.wol
+        ?.send(mac)
+        .then((result) => {
+          signaling.send('wol-status', {
+            targetId,
+            requesterId,
+            ok: result.ok,
+            ...(result.via.length ? { via: result.via } : {}),
+          })
+        })
+        .catch(() => {
+          signaling.send('wol-status', {
+            targetId,
+            requesterId,
+            ok: false,
+            reason: 'send-failed',
+          })
+        })
+    })
+  }
+
+  /** 在线设备列表里带的唤醒 MAC 顺手刷新到本地 trusted 记录。 */
+  async function syncWakeMacs(online: DeviceInfo[]): Promise<void> {
+    for (const device of online) {
+      if (device.wolMac && trusted.value.some((item) => item.id === device.id)) {
+        void window.orangedesk.trusted?.setWakeMac(device.id, device.wolMac)
+      }
+    }
+  }
+
+  /** 设备能否远程开机：离线且本机存有它的唤醒 MAC。 */
+  function canWake(device: DeviceInfo): boolean {
+    return (
+      device.status === 'online' ||
+      Boolean(device.wolMac || trusted.value.find((item) => item.id === device.id)?.wolMac)
+    )
+  }
+
+  /** 请求唤醒一台离线设备；同组在线客户端会在局域网内代发魔术包。 */
+  async function requestWake(device: DeviceInfo): Promise<void> {
+    if (device.status === 'online' || !signaling.isConnected) return
+    showWakeNotice(t('deviceList.wolPending', { name: device.name }))
+    try {
+      signaling.send('wol-request', { targetId: device.id })
+    } catch {
+      showWakeNotice(t('deviceList.wolFailed', { name: device.name }))
+    }
   }
 
   async function loadLocal(): Promise<LocalDevice> {
@@ -132,6 +210,7 @@ export const useDeviceStore = defineStore('device', () => {
     devices,
     trusted,
     status,
+    wakeNotice,
     start,
     loadLocal,
     refreshTrusted,
@@ -139,5 +218,7 @@ export const useDeviceStore = defineStore('device', () => {
     rename,
     regeneratePairingCode,
     findDevice,
+    canWake,
+    requestWake,
   }
 })

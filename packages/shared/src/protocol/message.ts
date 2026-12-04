@@ -26,6 +26,10 @@ export type MessageType =
   | 'relay-stop'
   | 'relay-data'
   | 'relay-frame'
+  | 'wol-request'
+  | 'wol-notify'
+  | 'wol-status'
+  | 'wol-result'
   | 'error'
   | 'ping'
   | 'pong'
@@ -150,8 +154,41 @@ export interface RelayFramePayload {
   frame: RelayFrame
 }
 
-export interface ErrorPayload {
-  code: ErrorCode
+/** 控制端请求唤醒一台已注册但当前离线的设备（同设备组的在线客户端代发魔术包）。 */
+export interface WolRequestPayload {
+  /** 要唤醒的目标设备 id。 */
+  targetId: string
+}
+
+/** 服务端在 wol-request 校验通过后，向同组在线设备下发的唤醒通知。 */
+export interface WolNotifyPayload {
+  /** 目标设备最近一次注册上报的 MAC（12 位小写十六进制）。 */
+  mac: string
+  /** 请求发起方设备 id，用于回执 wol-status。 */
+  requesterId: string
+  /** 目标设备 id。 */
+  targetId: string
+}
+
+/** 在线客户端向服务端回报一次唤醒尝试的结果。 */
+export interface WolStatusPayload {
+  targetId: string
+  requesterId: string
+  ok: boolean
+  /** 实际发送魔术包的目的地址列表（用于诊断）。 */
+  via?: string[]
+  reason?: string
+}
+
+/** 服务端把唤醒尝试结果回传给请求方。 */
+export interface WolResultPayload {
+  targetId: string
+  ok: boolean
+  via?: string[]
+  reason?: string
+}
+
+export interface ErrorPayload {  code: ErrorCode
   message: string
   /** 关联的请求消息 id，便于客户端定位失败调用。 */
   requestId?: string
@@ -185,6 +222,10 @@ export interface MessagePayloadMap {
   'relay-stop': RelayStopPayload
   'relay-data': RelayDataPayload
   'relay-frame': RelayFramePayload
+  'wol-request': WolRequestPayload
+  'wol-notify': WolNotifyPayload
+  'wol-status': WolStatusPayload
+  'wol-result': WolResultPayload
   error: ErrorPayload
   ping: PingPayload
   pong: PongPayload

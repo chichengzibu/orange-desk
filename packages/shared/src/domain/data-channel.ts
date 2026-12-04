@@ -107,6 +107,8 @@ export type DataChannelMessage =
       hostName?: string
       platform?: string
       secret: string
+      /** 被控端唤醒 MAC：控制端记住后可在对方离线时远程开机。 */
+      wolMac?: string
     }
   | SealedEnvelope
 
