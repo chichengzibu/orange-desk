@@ -1,0 +1,29 @@
+# Orange Desk信令服务镜像：两段式构建，仅打包 shared 与 signaling 的产物。
+# 构建上下文为仓库根目录：docker build -f deploy/Dockerfile.signaling .
+FROM node:22-alpine AS build
+WORKDIR /app
+# 先安装依赖（含 typescript），desktop 的 package.json 仅用于保持 workspace 锁文件一致，不会安装其依赖
+COPY package.json package-lock.json tsconfig.base.json ./
+COPY packages/shared/package.json packages/shared/
+COPY packages/signaling/package.json packages/signaling/
+COPY packages/desktop/package.json packages/desktop/
+RUN npm ci --workspace @orange-desk/shared --workspace @orange-desk/signaling --include-workspace-root
+COPY packages/shared packages/shared
+COPY packages/signaling packages/signaling
+RUN npm run build -w @orange-desk/shared && npm run build -w @orange-desk/signaling
+
+FROM node:22-alpine
+WORKDIR /app
+ENV NODE_ENV=production
+COPY package.json package-lock.json ./
+COPY packages/shared/package.json packages/shared/
+COPY packages/signaling/package.json packages/signaling/
+COPY packages/desktop/package.json packages/desktop/
+RUN npm ci --workspace @orange-desk/shared --workspace @orange-desk/signaling --include-workspace-root --omit=dev
+COPY --from=build /app/packages/shared/dist packages/shared/dist
+COPY --from=build /app/packages/signaling/dist packages/signaling/dist
+EXPOSE 7480
+# 健康检查兼容明文与 TLS 两种模式（TLS 用自签证书时跳过校验）
+HEALTHCHECK --interval=30s --timeout=5s --start-period=10s \
+  CMD wget -qO- http://127.0.0.1:7480/healthz || wget -qO- --no-check-certificate https://127.0.0.1:7480/healthz
+CMD ["node", "packages/signaling/dist/index.js"]

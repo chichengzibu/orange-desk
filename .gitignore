@@ -1,0 +1,26 @@
+node_modules/
+dist/
+out/
+build/
+*.local
+.env
+.env.*
+!.env.example
+*.log
+npm-debug.log*
+.DS_Store
+Thumbs.db
+.vscode/*
+!.vscode/extensions.json
+.idea/
+coverage/
+*.tsbuildinfo
+
+# 构建产物与本地验收数据（不入库）
+release/
+.acceptance-downloads/
+display-snapshots/
+scripts/tmp/
+
+# WSS 自签测试证书由测试脚本按需生成（见 scripts/verify-wss.mjs），不入库
+scripts/fixtures/*.pem

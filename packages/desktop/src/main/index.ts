@@ -1,0 +1,114 @@
+import { join } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { Menu, Tray, app, globalShortcut, nativeImage } from 'electron'
+import type { MenuItemConstructorOptions } from 'electron'
+import { registerIpcHandlers } from './ipc.js'
+import { onLocaleChanged, msg } from './locale.js'
+import { AccessStore } from './services/access-store.js'
+import { AutoLaunchService } from './services/auto-launch.js'
+import { DeviceIdentity } from './services/device-identity.js'
+import { InputInjector } from './services/input-injector.js'
+import { PrivacyCoverService } from './services/privacy-cover.js'
+import { TrustedDeviceStore } from './services/trusted-device-store.js'
+import { UpdateService } from './services/update-service.js'
+import { createMainWindow, getMainWindow } from './window.js'
+
+const userDataPath = app.getPath('userData')
+const access = new AccessStore(join(userDataPath, 'access.json'))
+const trusted = new TrustedDeviceStore(join(userDataPath, 'trusted-devices.json'))
+const autoLaunch = new AutoLaunchService()
+const privacy = new PrivacyCoverService()
+const identity = new DeviceIdentity({
+  userDataPath,
+  appVersion: app.getVersion(),
+  platform: process.platform,
+  arch: process.arch,
+  isUnattendedEnabled: () => access.isEnabled,
+})
+const injector = new InputInjector()
+const updater = new UpdateService()
+
+let tray: Tray | null = null
+
+function showWindow(): void {
+  const window = getMainWindow() ?? createMainWindow()
+  window.show()
+  window.focus()
+}
+
+/** 托盘常驻：关闭窗口后程序继续在后台运行，随时可恢复或被信任设备连接。 */
+function createTray(): void {
+  if (tray) return
+  const icon = nativeImage.createFromPath(
+    fileURLToPath(new URL('../../assets/icon-32.png', import.meta.url)),
+  )
+  tray = new Tray(icon)
+  refreshTray()
+  tray.on('double-click', showWindow)
+}
+
+/** 按当前语言重建托盘 tooltip 与菜单；语言切换时由 onLocaleChanged 再次调用。 */
+function refreshTray(): void {
+  if (!tray) return
+  tray.setToolTip('Orange Desk')
+  const updateItems: MenuItemConstructorOptions[] = updater.getState().enabled
+    ? updater.getState().phase === 'downloaded'
+      ? [{ label: msg('tray.installUpdate'), click: () => updater.install() }]
+      : [{ label: msg('tray.checkUpdate'), click: () => void updater.check() }]
+    : []
+  tray.setContextMenu(
+    Menu.buildFromTemplate([
+      { label: msg('tray.open'), click: showWindow },
+      {
+        label: msg('tray.privacy'),
+        type: 'checkbox',
+        checked: privacy.isVisible,
+        click: () => privacy.toggle(),
+      },
+      {
+        label: msg('tray.autoLaunch'),
+        type: 'checkbox',
+        checked: autoLaunch.isEnabled(),
+        click: (item) => autoLaunch.setEnabled(item.checked),
+      },
+      { type: 'separator' },
+      ...updateItems,
+      { label: msg('tray.quit'), click: () => app.quit() },
+    ]),
+  )
+}
+
+app.whenReady().then(async () => {
+  await access.load()
+  await trusted.load()
+  await injector.initialize()
+  registerIpcHandlers({ identity, injector, access, trusted, autoLaunch, privacy, updater, appVersion: app.getVersion() })
+  createTray()
+  // 更新状态变化（发现新版/下载完成）时刷新托盘里的更新入口。
+  updater.onStateChanged(() => refreshTray())
+  // 语言切换：按新语言重建托盘菜单与正在显示的隐私屏遮挡页。
+  onLocaleChanged(() => {
+    refreshTray()
+    privacy.refresh()
+  })
+  createMainWindow()
+  // 全局快捷键：任意界面下 Ctrl+Alt+P 切换隐私屏
+  globalShortcut.register('CommandOrControl+Alt+P', () => privacy.toggle())
+  // 开机自启动时静默驻留后台，用户从托盘唤起。
+  if (process.argv.includes('--background')) getMainWindow()?.hide()
+
+  app.on('activate', showWindow)
+})
+
+// 后台常驻：关窗不退出，托盘菜单提供显式退出入口。
+app.on('window-all-closed', () => {
+  // 渲染进程与网络信令保持运行，已记住设备可随时连接。
+})
+
+app.on('before-quit', () => {
+  injector.dispose()
+  globalShortcut.unregisterAll()
+  privacy.hide()
+  tray?.destroy()
+  tray = null
+})

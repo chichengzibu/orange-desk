@@ -1,0 +1,66 @@
+# electron-builder 打包配置：Windows NSIS 安装包 / macOS DMG / Linux AppImage+deb。
+# 运行方式：npm run dist -w @orange-desk/desktop（先 electron-vite build 再 electron-builder）
+appId: org.orangedesk.desktop
+productName: Orange Desk
+copyright: Copyright © 2026 Orange Desk contributors (MIT)
+
+directories:
+  output: release
+  buildResources: assets
+
+# 只打包构建产物与图标资源；源码与验证脚本不进包
+files:
+  - out/**
+  - assets/**
+  - package.json
+
+# 无原生依赖，跳过自动 rebuild（robotjs 走内置 PowerShell 桥接，不参与打包）
+npmRebuild: false
+
+# 发布到 GitHub Releases：客户端 electron-updater 按 latest.yml 检测并下载更新。
+# 打包上传需在环境变量里提供 GH_TOKEN（不参与仓库内容）。
+publish:
+  provider: github
+  owner: chichengzibu
+  repo: orange-desk
+  releaseType: release
+
+win:
+  icon: assets/icon.ico
+  target:
+    - target: nsis
+      arch: [x64]
+  artifactName: orange-desk-${version}-win-${arch}.${ext}
+
+nsis:
+  oneClick: false
+  perMachine: false
+  allowToChangeInstallationDirectory: true
+  createDesktopShortcut: always
+  createStartMenuShortcut: true
+  shortcutName: Orange Desk
+  installerIcon: assets/icon.ico
+  uninstallerIcon: assets/icon.ico
+  deleteAppDataOnUninstall: false
+
+mac:
+  icon: assets/icon-1024.png
+  category: public.app-category.utilities
+  target:
+    - target: dmg
+      arch: [x64, arm64]
+  artifactName: orange-desk-${version}-mac-${arch}.${ext}
+  # 未签名构建：本地/内网分发可用；上架需另行配置 notarize
+  identity: null
+
+linux:
+  icon: assets/icon-512.png
+  category: Utility
+  maintainer: Orange Desk contributors
+  synopsis: 开源、安全、跨平台的远程桌面
+  target:
+    - target: AppImage
+      arch: [x64]
+    - target: deb
+      arch: [x64]
+  artifactName: orange-desk-${version}-linux-${arch}.${ext}

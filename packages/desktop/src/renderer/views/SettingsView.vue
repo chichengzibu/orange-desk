@@ -1,0 +1,589 @@
+<script setup lang="ts">
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { ACCESS_MIN_SECRET_LENGTH, isAccessSecret, type AccessStatus, type UpdateState } from '@orange-desk/shared'
+import type { DesktopSource } from '../../preload/index'
+import { DEFAULT_GAMEPAD_MAPPING, type GamepadAction } from '@/services/gamepad-bridge'
+import { languageSetting, setLanguageSetting, t } from '@/i18n'
+import { useDeviceStore } from '@/stores/device'
+import { useSettingsStore } from '@/stores/settings'
+
+const api = window.orangedesk
+const deviceStore = useDeviceStore()
+const settings = useSettingsStore()
+
+const deviceName = ref(deviceStore.local?.name ?? '')
+const serverUrl = ref(settings.signalingUrl)
+const serverToken = ref(settings.accessToken)
+const serverGroup = ref(settings.groupId)
+const sources = ref<DesktopSource[]>([])
+const savedName = ref(false)
+const credentialSaved = ref(false)
+
+const autoLaunchEnabled = ref(false)
+const accessStatus = ref<AccessStatus | null>(null)
+const accessSecret = ref('')
+const accessBusy = ref(false)
+const accessMessage = ref('')
+
+const gamepadButtonLabels: Record<number, () => string> = {
+  0: () => t('settings.gpA'),
+  1: () => t('settings.gpB'),
+  2: () => t('settings.gpX'),
+  3: () => t('settings.gpY'),
+  4: () => t('settings.gpLB'),
+  5: () => t('settings.gpRB'),
+  6: () => t('settings.gpLT'),
+  7: () => t('settings.gpRT'),
+  8: () => t('settings.gpBack'),
+  9: () => t('settings.gpStart'),
+  12: () => t('settings.gpUp'),
+  13: () => t('settings.gpDown'),
+  14: () => t('settings.gpLeft'),
+  15: () => t('settings.gpRight'),
+}
+const gamepadActionOptions = [
+  { value: 'none', labelKey: 'settings.actionNone' },
+  { value: 'space', labelKey: 'settings.actionSpace' },
+  { value: 'r', labelKey: 'common.keyR' },
+  { value: 't', labelKey: 'common.keyT' },
+  { value: 'q', labelKey: 'common.keyQ' },
+  { value: 'e', labelKey: 'common.keyE' },
+  { value: 'm', labelKey: 'common.keyM' },
+  { value: 'escape', labelKey: 'common.keyEsc' },
+  { value: 'mouse-left', labelKey: 'settings.actionMouseLeft' },
+  { value: 'mouse-right', labelKey: 'settings.actionMouseRight' },
+] as const
+
+function gamepadActionValue(index: number): string {
+  const action = settings.gamepad.buttons[index]
+  if (!action) return 'none'
+  if (action.type === 'none' || action.type === 'mouse-look') return 'none'
+  if (action.type === 'mouse-button') return `mouse-${action.button}`
+  if (action.key === ' ') return 'space'
+  if (action.key === 'escape') return 'escape'
+  return action.key.toLowerCase()
+}
+
+function changeGamepadAction(index: number, event: Event): void {
+  const value = (event.target as HTMLSelectElement | null)?.value ?? 'none'
+  let action: GamepadAction
+  if (value === 'none') action = { type: 'none' }
+  else if (value === 'mouse-left' || value === 'mouse-right') {
+    action = { type: 'mouse-button', button: value === 'mouse-left' ? 'left' : 'right' }
+  } else if (value === 'space' || value === 'escape') {
+    action = {
+      type: 'key',
+      key: value === 'space' ? ' ' : 'escape',
+      code: value === 'space' ? 'Space' : 'Escape',
+    }
+  } else {
+    action = { type: 'key', key: value, code: `Key${value.toUpperCase()}` }
+  }
+  settings.gamepad.buttons[index] = action
+}
+
+function resetGamepadMapping(): void {
+  settings.gamepad = structuredClone(DEFAULT_GAMEPAD_MAPPING)
+}
+
+const preferenceOptions = [
+  { value: 'auto', labelKey: 'settings.prefAuto' },
+  { value: 'direct', labelKey: 'settings.prefDirect' },
+  { value: 'relay', labelKey: 'settings.prefRelay' },
+] as const
+
+const lockLabel = computed(() => {
+  const remaining = accessStatus.value?.remainingLockMs ?? 0
+  return remaining > 0 ? t('settings.lockLabel', { seconds: Math.ceil(remaining / 1000) }) : ''
+})
+
+type TurnField = 'urls' | 'username' | 'credential'
+
+function setTurnField(field: TurnField, value: string): void {
+  const current = settings.connection.turn
+  const next = { ...(current ?? {}), [field]: value }
+  const urls = next.urls?.trim()
+  settings.connection.turn = urls
+    ? {
+        urls,
+        ...(next.username?.trim() ? { username: next.username.trim() } : {}),
+        ...(next.credential ? { credential: next.credential } : {}),
+      }
+    : undefined
+}
+
+const turnUrls = computed({
+  get: () => settings.connection.turn?.urls ?? '',
+  set: (value: string) => setTurnField('urls', value),
+})
+const turnUsername = computed({
+  get: () => settings.connection.turn?.username ?? '',
+  set: (value: string) => setTurnField('username', value),
+})
+const turnCredential = computed({
+  get: () => settings.connection.turn?.credential ?? '',
+  set: (value: string) => setTurnField('credential', value),
+})
+
+watch(
+  () => deviceStore.local,
+  (local) => {
+    if (local) deviceName.value = local.name
+  },
+)
+
+onMounted(async () => {
+  sources.value = await api.desktop.getSources()
+  // 每次启动用最新的物理像素边界校正所选屏幕，避免显示器热插拔后坐标失效。
+  const selected =
+    sources.value.find(
+      (source) => (source.displayId || source.name) === settings.captureSourceId,
+    ) ??
+    sources.value.find((source) => source.name === settings.captureSourceName) ??
+    sources.value[0]
+  if (selected) {
+    settings.setCaptureSource(selected.name, selected.displayId ?? '', selected.bounds)
+  }
+  accessStatus.value = await api.access.getStatus()
+  autoLaunchEnabled.value = await api.autoLaunch.get()
+})
+
+async function changeAutoLaunch(event: Event): Promise<void> {
+  const enabled = (event.target as HTMLInputElement | null)?.checked ?? false
+  await api.autoLaunch.set(enabled)
+  autoLaunchEnabled.value = await api.autoLaunch.get()
+}
+
+function selectCaptureSource(event: Event): void {
+  const value = (event.target as HTMLSelectElement | null)?.value ?? ''
+  const source = sources.value.find((item) => (item.displayId || item.name) === value)
+  settings.setCaptureSource(source?.name ?? '', source?.displayId ?? '', source?.bounds)
+}
+
+function changeCaptureFps(event: Event): void {
+  const value = Number((event.target as HTMLSelectElement | null)?.value ?? 60)
+  settings.captureMaxFrameRate = [30, 60, 90, 120].includes(value) ? value : 60
+}
+
+async function saveDeviceName(): Promise<void> {
+  await deviceStore.rename(deviceName.value)
+  savedName.value = true
+  window.setTimeout(() => (savedName.value = false), 1800)
+}
+
+async function enableAccess(): Promise<void> {
+  if (!isAccessSecret(accessSecret.value)) {
+    accessMessage.value = t('settings.secretLengthError', { min: ACCESS_MIN_SECRET_LENGTH })
+    return
+  }
+  accessBusy.value = true
+  try {
+    accessStatus.value = await api.access.configure(accessSecret.value)
+    accessSecret.value = ''
+    accessMessage.value = t('settings.accessEnabledMsg')
+    await deviceStore.refreshIdentity()
+  } catch (caught) {
+    accessMessage.value = caught instanceof Error ? caught.message : t('settings.enableFailed')
+  } finally {
+    accessBusy.value = false
+  }
+}
+
+async function disableAccess(): Promise<void> {
+  accessBusy.value = true
+  try {
+    accessStatus.value = await api.access.disable()
+    accessMessage.value = t('settings.accessDisabledMsg')
+    await deviceStore.refreshIdentity()
+  } catch (caught) {
+    accessMessage.value = caught instanceof Error ? caught.message : t('settings.disableFailed')
+  } finally {
+    accessBusy.value = false
+  }
+}
+
+function applyServerUrl(): void {
+  settings.signalingUrl = serverUrl.value.trim()
+}
+
+function applyServerCredentials(): void {
+  settings.applyServerCredentials(serverToken.value, serverGroup.value)
+  credentialSaved.value = true
+  window.setTimeout(() => (credentialSaved.value = false), 1800)
+}
+
+const languageOptions = [
+  { value: 'auto', labelKey: 'settings.languageAuto' },
+  { value: 'zh-CN', labelKey: 'settings.languageZh' },
+  { value: 'en', labelKey: 'settings.languageEn' },
+] as const
+
+function changeLanguage(event: Event): void {
+  const value = (event.target as HTMLSelectElement | null)?.value ?? 'auto'
+  setLanguageSetting(value === 'zh-CN' || value === 'en' ? value : 'auto')
+}
+
+const updateState = ref<UpdateState>({ phase: 'idle', currentVersion: '', enabled: false })
+let unsubscribeUpdate: (() => void) | null = null
+
+const updateText = computed(() => {
+  const state = updateState.value
+  if (!state.enabled) return t('settings.updateDevMode')
+  switch (state.phase) {
+    case 'checking':
+      return t('settings.updateChecking')
+    case 'available':
+      return t('settings.updateAvailable', { version: state.availableVersion ?? '' })
+    case 'notAvailable':
+      return t('settings.updateNotAvailable')
+    case 'downloading':
+      return t('settings.updateDownloading', {
+        progress: Math.round((state.progress ?? 0) * 100),
+        version: state.availableVersion ?? '',
+      })
+    case 'downloaded':
+      return t('settings.updateDownloaded', { version: state.availableVersion ?? '' })
+    case 'error':
+      return t('settings.updateError', { message: state.error ?? '' })
+    default:
+      return t('settings.updateIdle')
+  }
+})
+
+async function checkUpdate(): Promise<void> {
+  const result = await api.update?.check()
+  if (result) updateState.value = result
+}
+
+async function installUpdate(): Promise<void> {
+  await api.update?.install()
+}
+
+onMounted(() => {
+  if (api.update) {
+    unsubscribeUpdate = api.update.onEvent((state) => {
+      updateState.value = state
+    })
+  }
+})
+
+onBeforeUnmount(() => {
+  unsubscribeUpdate?.()
+  unsubscribeUpdate = null
+})
+</script>
+
+<template>
+  <div class="page settings-page">
+    <h1 class="page-title">{{ t('settings.title') }}</h1>
+    <p class="page-subtitle">{{ t('settings.subtitle') }}</p>
+
+    <section class="card section">
+      <h2>{{ t('settings.sectionDevice') }}</h2>
+      <label class="label" for="device-name">{{ t('settings.deviceName') }}</label>
+      <div class="row">
+        <input id="device-name" v-model="deviceName" class="input" maxlength="32" />
+        <button class="btn btn-primary" @click="saveDeviceName">{{ t('settings.save') }}</button>
+        <span v-if="savedName" class="hint">{{ t('settings.saved') }}</span>
+      </div>
+      <p class="hint">{{ t('settings.currentPairingCode', { code: deviceStore.local?.pairingCode ?? '—' }) }}</p>
+      <button class="btn btn-sm" @click="deviceStore.regeneratePairingCode()">{{ t('settings.regenerateCode') }}</button>
+    </section>
+
+    <section class="card section">
+      <h2>{{ t('settings.sectionStartup') }}</h2>
+      <label class="switch-row">
+        <input type="checkbox" :checked="autoLaunchEnabled" @change="changeAutoLaunch" />
+        <span>{{ t('settings.autoLaunch') }}</span>
+      </label>
+      <div class="row">
+        <button class="btn btn-sm" @click="api.window.hideToTray()">{{ t('settings.hideToTray') }}</button>
+        <span class="hint">{{ t('settings.backgroundHint') }}</span>
+      </div>
+    </section>
+
+    <section class="card section">
+      <h2>{{ t('settings.sectionUnattended') }}</h2>
+      <p class="hint">
+        {{ t('settings.unattendedHint') }}
+      </p>
+      <p class="access-state">
+        {{ t('settings.currentStatus') }}<strong>{{ accessStatus?.enabled ? t('settings.enabled') : t('settings.disabled') }}</strong>{{ lockLabel }}
+      </p>
+      <div class="row">
+        <input
+          v-model="accessSecret"
+          class="input"
+          type="password"
+          maxlength="128"
+          autocomplete="off"
+          :placeholder="t('settings.secretPlaceholder')"
+        />
+        <button class="btn btn-primary" :disabled="accessBusy" @click="enableAccess">{{ t('settings.enableAction') }}</button>
+        <button class="btn" :disabled="accessBusy || !accessStatus?.configured" @click="disableAccess">
+          {{ t('settings.disableAction') }}
+        </button>
+      </div>
+      <p v-if="accessMessage" class="hint">{{ accessMessage }}</p>
+      <p class="hint">
+        {{ t('settings.securityHint') }}
+      </p>
+    </section>
+
+    <section class="card section">
+      <h2>{{ t('settings.sectionSharedScreen') }}</h2>
+      <label class="label" for="capture-source">{{ t('settings.captureScreenLabel') }}</label>
+      <select
+        id="capture-source"
+        :value="settings.captureSourceId || settings.captureSourceName"
+        class="input"
+        @change="selectCaptureSource"
+      >
+        <option v-for="source in sources" :key="source.id" :value="source.displayId || source.name">
+          {{ source.name }}{{ source.displayId ? ` · ${source.displayId}` : '' }}
+        </option>
+      </select>
+      <p class="hint">
+        {{ t('settings.captureScreenHint') }}
+      </p>
+      <label class="switch-row">
+        <input v-model="settings.captureAudio" type="checkbox" />
+        <span>{{ t('settings.captureAudio') }}</span>
+      </label>
+      <p class="hint">
+        {{ t('settings.captureAudioHint') }}
+      </p>
+      <label class="label" for="capture-fps">{{ t('settings.captureFpsLabel') }}</label>
+      <select id="capture-fps" class="input" :value="settings.captureMaxFrameRate" @change="changeCaptureFps">
+        <option :value="30">{{ t('settings.fpsEco') }}</option>
+        <option :value="60">{{ t('settings.fpsDefault') }}</option>
+        <option :value="90">{{ t('settings.fpsSmooth') }}</option>
+        <option :value="120">{{ t('settings.fpsGame') }}</option>
+      </select>
+      <p class="hint">{{ t('settings.captureFpsHint') }}</p>
+      <label class="switch-row">
+        <input v-model="settings.privacyScreen" type="checkbox" />
+        <span>{{ t('settings.privacyScreen') }}</span>
+      </label>
+      <p class="hint">
+        {{ t('settings.privacyScreenHint') }}
+      </p>
+    </section>
+
+    <section class="card section">
+      <h2>{{ t('settings.sectionGamepad') }}</h2>
+      <label class="switch-row">
+        <input v-model="settings.gamepad.enabled" type="checkbox" />
+        <span>{{ t('settings.gamepadEnable') }}</span>
+      </label>
+      <p class="hint">
+        {{ t('settings.gamepadHint') }}
+      </p>
+      <div class="gamepad-grid">
+        <label v-for="(label, index) in gamepadButtonLabels" :key="index" class="gamepad-row">
+          <span>{{ label() }}</span>
+          <select
+            class="input"
+            :value="gamepadActionValue(Number(index))"
+            @change="changeGamepadAction(Number(index), $event)"
+          >
+            <option v-for="option in gamepadActionOptions" :key="option.value" :value="option.value">
+              {{ t(option.labelKey) }}
+            </option>
+          </select>
+        </label>
+      </div>
+      <label class="switch-row">
+        <input v-model="settings.gamepad.leftStickAsArrows" type="checkbox" />
+        <span>{{ t('settings.gamepadLeftStick') }}</span>
+      </label>
+      <label class="switch-row">
+        <input v-model="settings.gamepad.rightStickAsMouse" type="checkbox" />
+        <span>{{ t('settings.gamepadRightStick') }}</span>
+      </label>
+      <button class="btn btn-sm" @click="resetGamepadMapping">{{ t('settings.gamepadReset') }}</button>
+    </section>
+
+    <section class="card section">
+      <h2>{{ t('settings.sectionConnection') }}</h2>
+      <label class="label" for="preference">{{ t('settings.pathLabel') }}</label>
+      <select id="preference" v-model="settings.connection.preference" class="input">
+        <option v-for="option in preferenceOptions" :key="option.value" :value="option.value">
+          {{ t(option.labelKey) }}
+        </option>
+      </select>
+      <p class="hint">
+        {{ t('settings.prefHint') }}
+      </p>
+
+      <label class="label" for="ice-policy">{{ t('settings.iceLabel') }}</label>
+      <select id="ice-policy" v-model="settings.connection.icePolicy" class="input">
+        <option value="all">{{ t('settings.iceAll') }}</option>
+        <option value="relay">{{ t('settings.iceRelay') }}</option>
+      </select>
+      <p class="hint">{{ t('settings.iceHint') }}</p>
+
+      <label class="label" for="turn-url">{{ t('settings.turnLabel') }}</label>
+      <div class="row">
+        <input
+          id="turn-url"
+          v-model="turnUrls"
+          class="input mono"
+          placeholder="turn:turn.example.com:3478"
+        />
+      </div>
+      <div class="row">
+        <input v-model="turnUsername" class="input" :placeholder="t('settings.turnUsername')" />
+        <input v-model="turnCredential" class="input" type="password" :placeholder="t('settings.turnCredential')" />
+      </div>
+      <p class="hint">{{ t('settings.turnHint') }}</p>
+      <button class="btn btn-sm" @click="settings.resetConnection()">{{ t('settings.resetConnection') }}</button>
+    </section>
+
+    <section class="card section">
+      <h2>{{ t('settings.sectionQuality') }}</h2>
+      <label class="switch-row">
+        <input v-model="settings.quality.enabled" type="checkbox" />
+        <span>{{ t('settings.qualityEnable') }}</span>
+      </label>
+      <label class="label" for="quality-profile">{{ t('settings.qualityProfileLabel') }}</label>
+      <select id="quality-profile" v-model="settings.quality.profile" class="input">
+        <option value="smooth">{{ t('settings.profileSmooth') }}</option>
+        <option value="balanced">{{ t('settings.profileBalanced') }}</option>
+        <option value="sharp">{{ t('settings.profileSharp') }}</option>
+      </select>
+      <p class="hint">
+        {{ t('settings.qualityHint') }}
+      </p>
+    </section>
+
+    <section class="card section">
+      <h2>{{ t('settings.sectionSignaling') }}</h2>
+      <label class="label" for="server-url">{{ t('settings.serverUrlLabel') }}</label>
+      <div class="row">
+        <input id="server-url" v-model="serverUrl" class="input mono" placeholder="ws://127.0.0.1:7480" />
+        <button class="btn" @click="applyServerUrl">{{ t('settings.applyServerUrl') }}</button>
+      </div>
+
+      <label class="label" for="server-token">{{ t('settings.accessTokenLabel') }}</label>
+      <div class="row">
+        <input
+          id="server-token"
+          v-model="serverToken"
+          class="input mono"
+          type="password"
+          autocomplete="off"
+          placeholder="ORANGE_ACCESS_TOKEN"
+        />
+      </div>
+      <label class="label" for="server-group">{{ t('settings.groupLabel') }}</label>
+      <div class="row">
+        <input id="server-group" v-model="serverGroup" class="input mono" maxlength="64" placeholder="default" />
+        <button class="btn" @click="applyServerCredentials">{{ t('settings.applyCredentials') }}</button>
+        <span v-if="credentialSaved" class="hint">{{ t('settings.applied') }}</span>
+      </div>
+      <p class="hint">
+        {{ t('settings.signalingHint') }}
+      </p>
+    </section>
+
+    <section class="card section">
+      <h2>{{ t('settings.sectionLanguage') }}</h2>
+      <label class="label" for="language-select">{{ t('settings.languageLabel') }}</label>
+      <select id="language-select" class="input" :value="languageSetting()" @change="changeLanguage">
+        <option v-for="option in languageOptions" :key="option.value" :value="option.value">
+          {{ t(option.labelKey) }}
+        </option>
+      </select>
+    </section>
+
+    <section class="card section">
+      <h2>{{ t('settings.sectionUpdate') }}</h2>
+      <p class="hint">{{ t('settings.updateCurrent', { version: updateState.currentVersion }) }}</p>
+      <div class="row">
+        <button
+          class="btn"
+          :disabled="!updateState.enabled || updateState.phase === 'checking' || updateState.phase === 'downloading'"
+          @click="checkUpdate"
+        >
+          {{ t('settings.updateCheck') }}
+        </button>
+        <button v-if="updateState.phase === 'downloaded'" class="btn primary" @click="installUpdate">
+          {{ t('settings.updateInstall') }}
+        </button>
+      </div>
+      <p class="hint">{{ updateText }}</p>
+    </section>
+  </div>
+</template>
+
+<style scoped>
+.gamepad-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px 18px;
+  margin: 12px 0;
+}
+
+.gamepad-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.gamepad-row span {
+  flex: 0 0 88px;
+  color: var(--text-muted);
+  font-size: 12px;
+}
+
+.gamepad-row .input {
+  flex: 1;
+  min-width: 0;
+}
+</style>
+
+<style scoped>
+.settings-page {
+  max-width: 820px;
+}
+
+.section {
+  margin-bottom: 16px;
+  padding: 22px 24px;
+}
+
+.section h2 {
+  margin: 0 0 20px;
+  font-size: 16px;
+}
+
+.row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 10px;
+}
+
+.section .hint {
+  margin: 8px 0 0;
+}
+
+.access-state {
+  margin: 14px 0 16px;
+  font-size: 13px;
+}
+
+.switch-row {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  margin-bottom: 18px;
+  font-size: 14px;
+  cursor: pointer;
+}
+
+select.input {
+  cursor: pointer;
+}
+</style>

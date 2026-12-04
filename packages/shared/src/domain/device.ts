@@ -1,0 +1,41 @@
+/** 设备运行的操作系统。 */
+export type Platform = 'windows' | 'macos' | 'linux' | 'harmonyos' | 'unknown'
+
+/** 设备在信令服务中的在线状态。 */
+export type DeviceStatus = 'online' | 'offline'
+
+/** 设备支持的能力，连接建立前用于能力协商。 */
+export interface DeviceCapabilities {
+  remoteControl: boolean
+  fileTransfer: boolean
+  clipboard: boolean
+  /** 是否已启用无人值守访问（由被控端本地配置上报）。 */
+  unattended?: boolean
+}
+
+/** 注册到信令服务的设备公开信息。 */
+export interface DeviceInfo {
+  /** 全局唯一且稳定的设备标识，本地生成后持久保存。 */
+  id: string
+  /** 用户可读的设备名称。 */
+  name: string
+  platform: Platform
+  arch: string
+  appVersion: string
+  status: DeviceStatus
+  /** 最近一次心跳时间戳（毫秒）。 */
+  lastSeenAt: number
+  capabilities: DeviceCapabilities
+}
+
+/** 本机设备信息，包含不对外公开的配对码。 */
+export interface LocalDevice extends DeviceInfo {
+  /** 六位数字配对码，仅用于会话授权，不会发送给其他设备。 */
+  pairingCode: string
+}
+
+/** 创建设备信息时的输入。 */
+export type DeviceRegistration = Pick<
+  DeviceInfo,
+  'name' | 'platform' | 'arch' | 'appVersion' | 'capabilities'
+> & { id: string }

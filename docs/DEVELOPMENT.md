@@ -1,0 +1,146 @@
+# 开发指南
+
+## 环境
+
+- Node.js ≥ 20（推荐 22 LTS）
+- npm ≥ 9
+- Windows / macOS / Linux 桌面环境
+
+## 常用命令
+
+在仓库根目录执行：
+
+| 命令 | 作用 |
+| --- | --- |
+| `npm install` | 安装全部工作区依赖 |
+| `npm run build` | 构建 shared、signaling、desktop |
+| `npm run typecheck` | 全量类型检查 |
+| `npm run dev:signaling` | 启动信令服务（默认端口 7480） |
+| `npm run dev:desktop` | 启动 Electron 开发模式 |
+| `npm run start:signaling` | 以构建产物启动信令服务 |
+| `npm run package:win` / `package:mac` / `package:linux` | electron-builder 生成 NSIS / DMG / AppImage+deb 安装包 |
+| `npm run clean` | 清理构建产物 |
+| `npm run verify` | 全量构建 + 284 项自动化检查（见下） |
+| `npm run verify:joint` | 连接**真实信令服务进程**，双端角色走完整链路并对照验证清单 |
+| `npm run verify:gui` | 自动拉起两个 Electron 实例，经 CDP 驱动真实界面完成连接 |
+| `npm run verify:display` | 拉起一个 Electron 实例，逐显示器枚举真实采集轨道并输出多屏目视清单 |
+
+`npm run verify` 依次执行：
+
+| 脚本 | 项数 | 覆盖内容 |
+| --- | --- | --- |
+| `verify-signaling.mjs` | 24 | 真实 WebSocket 服务：注册、邀请、ICE、中继、密钥协商、路径升级、加密信封、无人值守凭据与非法会话拒绝 |
+| `verify-transfer.mjs` | 5 | base64、分片与重组编解码 |
+| `verify-capture.mjs` | 13 | 多显示器稳定 ID 选择、原始分辨率捕获、无效源与无有效画面拒绝、系统声音环回捕获开关与 120fps 上限夹取、音频失败回退 |
+| `verify-file-transfer.mjs` | 12 | 真实驱动文件收发、原子落盘、逐字节/SHA-256、重名与缺片拒绝、落盘回执 |
+| `verify-relay.mjs` | 20 | `RelaySession` 主动/被动激活、数据与帧格式、批次限速、背压、停止与异常处理 |
+| `verify-crypto.mjs` | 16 | ECDH/SAS、AES-GCM 封包、篡改与版本拒绝、`SecureChannel` 顺序还原、并发初始化复用密钥对 |
+| `verify-resume.mjs` | 19 | 通道中断、手动暂停、缓存丢失全量重传、逐字节还原与落盘哈希 |
+| `verify-input-bridge.mjs` | 24 | Windows 虚拟键映射、命令转换（含相对位移 relmove）、C# 桥接结构与 DPI/SendInput 声明 |
+| `verify-access.mjs` | 28 | 接入令牌、设备组隔离、双层限流、会话 id 唯一性、HMAC 证明与 `AccessGuard` 锁定/防重放 |
+| `verify-adaptive.mjs` | 28 | 画质档位、压力折算、非对称滞回、配置变更与中继收敛 |
+| `verify-trusted-device.mjs` | 13 | 已记住设备：密钥交换、持久化、验真、重放与篡改拒绝 |
+| `verify-user-features.mjs` | 46 | 像素图标、自启动、托盘常驻、手柄映射、多屏负坐标、低延迟参数、自动更新（electron-updater + GitHub Releases）、剪贴板富文本与文件 |
+| `verify-wss.mjs` | 6 | TLS 证书加载、wss 握手与注册往返、TLS 端口拒绝明文、明文模式对照 |
+| `verify-privacy-package.mjs` | 30 | 隐私屏 IPC/遮挡窗/捕获排除/鼠标穿透/后台节流/快捷键/自动开关，electron-builder 目标与图标资产 |
+
+信令服务环境变量：
+
+| 变量 | 默认值 | 说明 |
+| --- | --- | --- |
+| `ORANGE_HOST` | `0.0.0.0` | 监听地址 |
+| `ORANGE_PORT` | `7480` | 监听端口 |
+| `ORANGE_ACCESS_TOKEN` | 空 | 设置后客户端必须携带相同令牌 |
+| `ORANGE_RATE_LIMIT` | `120` | 单连接每秒消息数，`0` 关闭 |
+| `ORANGE_INVITE_LIMIT` | `10` | 单设备每分钟邀请数，`0` 关闭 |
+| `ORANGE_TLS_CERT` / `ORANGE_TLS_KEY` | 空 | 齐备时以 wss 启动（生产部署见 [DEPLOYMENT.md](./DEPLOYMENT.md)） |
+
+健康检查：`GET http://127.0.0.1:7480/healthz`（TLS 模式用 `https://`），返回 `{ status, devices, sessions, secured, tls }`，不回显令牌。
+
+## 调试建议
+
+1. 先启动信令服务，确认 `/healthz` 返回 200。
+2. 客户端标题栏右侧的状态徽标显示信令连接状态。
+3. 调试 WebRTC 可在 `chrome://webrtc-internals` 查看候选与码率。
+4. 主进程日志输出到启动终端；渲染进程日志使用开发者工具。
+5. 启用 `ORANGE_ACCESS_TOKEN` 后，客户端须在「设置 → 信令服务」填写相同令牌并点击「应用凭据并重连」。
+
+## 代码约定
+
+- 全部源码使用 TypeScript strict 模式，禁止隐式 `any`。
+- 跨包共享的类型必须放在 `packages/shared`，不得在客户端与服务端各写一份。
+- IPC 通道名统一使用 `IpcChannel` 常量。
+- 组件只通过 Pinia store 访问服务，不在视图中直接操作 WebSocket 或 RTCPeerConnection。
+- 相对导入使用 `.js` 后缀，与 NodeNext 输出保持一致。
+- UI 文案通过 `renderer/i18n` 词典管理，内置简体中文与英文，跟随系统或手动切换；主进程托盘/隐私屏文案走 `main/i18n` 同步切换。
+- 纯逻辑（证明校验、画质决策）放在 `shared` 且不依赖 DOM/Electron，便于 Node 侧直接验证。
+
+## 验证清单
+
+本轮已在本机用**两个真实 Electron 实例 + 真实信令服务**完成联调。状态含义：
+「已确认」= 命令输出或真机自动化断言通过；「待人工目视」= 需要人看画面 / 目录 / 多屏 / 弱网操作。
+
+### 已确认（自动化 / 真机断言）
+
+| # | 项目 | 证据 |
+| --- | --- | --- |
+| 1 | `npm run typecheck` 无错误 | 三包 strict 模式 exit 0 |
+| 2 | `npm run build` 全部成功 | 主进程 / 预加载 / 渲染层产物齐全 |
+| 3 | `npm run verify` 284 项全部通过 | 14 个脚本，0 失败 |
+| 4 | 信令服务健康检查通过 | `/healthz` 返回 `{status:"ok",devices:0,sessions:0}` |
+| 5 | 两台客户端可互相发现 | 真机两端设备列表互含对方，信令状态均为 connected |
+| 6 | 配对码错误时连接被拒绝 | 真机：被控端弹窗 → 点允许 → 拒绝；服务会话数 0，控制端提示「配对码不正确」 |
+| 14 | 双端 SAS 一致且显示端到端加密 | 真机两端均为 `944483`，`encrypted=true`（算法一致性另由 verify-crypto 的 16 项覆盖） |
+| 17 | 连接策略 / 画质偏好持久化 | 真机改 `preference=relay`、`profile=sharp`，重载后仍生效 |
+| 19 | 令牌认证：错误令牌拒绝、正确令牌可发现 | 独立真实服务进程：错误 code 1010，正确注册并可发现对端 |
+| 20 | 设备组隔离与跨组邀请拒绝 | 其他组列表不含本组设备；跨组邀请 code 1010 |
+| 21 | 无人值守正确免确认 / 错误拒绝 / 5 次失败锁定 5 分钟 | 真实 `AccessGuard` 经服务转发决策：`ok` / `invalid-proof` / `locked` |
+| 22 | 无人值守证明不可复用 | 同一 sessionId 二次校验返回 `replayed` |
+| 24 | 任一端断开后状态归零 | 真机两端 `state=idle`，服务 `sessions=0` |
+| 7 | 画面通道建立且非黑屏 | 真机 P2P `video.srcObject` 存在，分辨率 1920×1080；从真实视频帧采样到高亮测试靶子（亮度占比 > 0.90） |
+| 18 | Windows 键鼠实际注入 | 真机远端会话：光标移动到目标物理坐标，鼠标按下/抬起/点击/滚轮均被被控端 DOM 接收，键盘输入 `abc`；150% DPI 下通过 |
+| 8 | 文件实际落盘 | 真实双端发送 256 KiB 文件，接收路径存在、逐字节一致、SHA-256 一致，发送端按落盘回执完成 |
+| 9 / 16 | 跨设备文本 / PNG 剪贴板同步 | 双向会话消息到达状态均确认，PNG 经系统剪贴板回读成功 |
+| 10（部分） | 多显示器源选择 | 稳定 `displayId` 选择与 2560×1440 原始分辨率捕获由 7 项自动化覆盖；当前真机仅单屏 |
+| 11 | P2P 失败自动降级中继 | 强制 ICE relay 且无 TURN，约 9.8 秒双端进入中继，1280×720 中继画面非黑屏 |
+| 12 | 中继下画面帧、文件分片、剪贴板经服务转发 | 真实服务转发断言通过；中继数据增加限速队列与背压，避免默认限流丢包 |
+| 13 | 中继回切 P2P | 手动触发直连升级，双端模式切回 P2P；切换期间文件按分片位图续传 |
+| 15 | 暂停 / 续传 UI | 真实点击暂停与续传，记录出现「已暂停 · 可续传」，最终落盘逐字节一致 |
+| 23 | 弱网 / 中继动态画质 | 1 秒采样；清晰偏好在中继下降到均衡档，恢复 P2P 后按 4 次样本滞回升档，UI 同步显示 |
+| 25 | 首次配对后自动记住设备 | 加密会话内交换 32 字节密钥；重启后仍可验真，重放/篡改被拒，移除即失效（13 项自动化） |
+| 26 | 后台常驻、托盘与开机自启动 | 关窗不退出、托盘唤起、Windows/macOS/Linux 登录项与设置页开关 |
+| 27 | 手柄键位映射 | 控制端 XInput/通用手柄翻译为键鼠事件，摇杆映射方向键与鼠标（默认关闭） |
+| 28 | 像素橘子图标 | 零依赖生成器产出 256 PNG / 多尺寸 ICO / SVG，用于窗口与托盘 |
+| 29 | 跨设备剪贴板文件与富文本 | 文本、PNG、HTML、文件列表；文件安全落盘并写入系统文件剪贴板 |
+| 30 | 像素橘子图标、多屏负坐标与低延迟 | 46 项用户需求对齐断言全通过，含虚拟屏坐标换算与 8ms/100ms 延迟参数 |
+| 31 | 远端音频链路 | 捕获开关/默认开/环回失败回退/120fps 上限共 13 项捕获断言；控制端 recvonly 协商与音量同步 UI |
+| 32 | 相对鼠标与高刷档位 | 输入桥接 relmove 命令与 C# 分支断言；15/30/120 p2pFps 档位与 LEVEL_HIGH 5000kbps |
+| 33 | 信令 WSS/TLS | verify-wss 6 项：TLS 健康检查、wss 握手注册、明文拒绝、明文模式对照（自签测试证书） |
+| 34 | 隐私屏与安装包 | verify-privacy-package 30 项断言（含遮挡窗鼠标点击穿透、主窗口 backgroundThrottling: false）；`package:win` 实际产出 80.5MB NSIS 安装包，win-unpacked 冒烟启动 4 进程正常 |
+| 35 | 中英双语界面 | 渲染层/主进程双 i18n 词典（`en.ts` 以 `Record<MessageKey,string>` 编译期防漏键），设置页语言切换即时生效并同步托盘与隐私屏；GUI 联调固定 zh-CN 断言通过 |
+| 36 | 自动更新 | electron-updater + GitHub Releases（`publish.provider: github`）；UpdateService 状态机、托盘检查/安装菜单、设置页更新卡片，共 8 项断言；开发模式明确禁用 |
+| 37 | 多显示器真机枚举 | `verify:display` 7 项：逐源稳定标识、缩略图、物理边界、真实轨道分辨率一致（当前真机单屏，多屏差异项 SKIP 待现场复跑） |
+
+### 待人工目视
+
+- [ ] 真实两台物理设备、多显示器与负坐标场景的跨屏画面及键鼠命中（单屏环境仅 1 项部分确认）
+- [ ] 多显示器真机目视：在多屏机器上复跑 `npm run verify:display`，逐项确认输出的逐显示器清单（画面内容一致、设置页切换屏幕无黑屏、负坐标屏可命中）
+- [ ] 复杂 NAT / 丢包环境下的 TURN 质量与长连接稳定性
+- [ ] 接收端进程重启后的文件重传流程（当前续传缓存仅保留在接收进程内）
+- [ ] 真机手柄按键与摇杆在各游戏/应用中的实际映射效果（默认布局与映射逻辑已自动化覆盖）
+- [ ] 隐私屏在双屏真机上的遮挡效果（Windows 捕获排除对远端不可见、旁人看到遮挡页；开启后远端鼠标点击可穿透遮挡窗、中继画面不卡顿——GUI 联调按设计固定关闭隐私屏以避免遮挡干扰）
+- [ ] 系统声音在真机双端的实际听到效果（Windows/macOS 环回捕获）
+- [ ] NSIS 安装向导与卸载流程的人工走查（安装包已构建并冒烟启动，未安装到系统）
+
+## 已知问题
+
+- **真机联调范围**：两个真实 Electron 实例已覆盖发现、授权、P2P 画面、SAS、Windows 键鼠、文件落盘、双向剪贴板、中继降级/回切、暂停续传与动态画质；剩余人工项见上方。
+- **宿主环境变量**：从 Electron 宿主应用内启动会被注入 `ELECTRON_RUN_AS_NODE=1`，`electron` 会退化为纯 Node 并把应用目录当脚本解析，报 `Cannot read properties of undefined (reading 'exports')`。启动前须清除：`env -u ELECTRON_RUN_AS_NODE`。
+- **DXGI 警告**：本环境屏幕捕获时出现 `Cannot initialize any DxgiOutputDuplicator`，根因是 `IDXGIOutput1::DuplicateOutput` 返回 `0x80070005`（拒绝访问，常见于 RDP/受限桌面）；Chromium 回退后仍返回 1920×1080 有效画面，真实视频帧采样已确认非黑屏。无可用显示输出的机器仍需改用窗口捕获或提示用户。
+- **Windows 输入桥接**：已修复 PowerShell 复杂脚本解析退出问题，改为 C# 常驻桥接并启用 Per-Monitor V2 DPI 感知；150% DPI 下键鼠注入已实测通过。
+- 接入认证为共享令牌，不是按用户账号的 ACL；多租户场景需靠设备组隔离。
+- 无人值守派生密钥保存在本机 `userData/access.json`，建议启用磁盘加密。
+- Windows 输入桥接依赖 PowerShell 加载 C# 后逐行读取 JSON，鼠标移动做了 16 ms 节流；高频操作延迟高于原生驱动。macOS/Linux 仍需可选 `robotjs`。
+- 复杂 NAT 环境建议配置自有 STUN/TURN；「强制经 TURN」策略在未配置 TURN 时无法建立连接。
+- 输入坐标按远端画面像素下发，Windows 桥接已处理高 DPI；多显示器与负坐标场景仍需额外实测。
+- 接收文件默认保存到系统下载目录；验收或自定义目录可设置客户端 `ORANGE_DOWNLOAD_DIR`。中继业务数据保守限速约 60 条/秒，大文件中继传输速度低于 P2P。

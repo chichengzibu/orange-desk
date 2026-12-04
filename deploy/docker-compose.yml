@@ -1,0 +1,52 @@
+# Orange Desk生产部署：信令服务（wss）+ coturn TURN 中继。
+# 用法：
+#   1. 修改 ORANGE_ACCESS_TOKEN、TURN 用户名/密码/域名与证书挂载路径
+#   2. docker compose up -d --build
+#   3. 客户端设置页填入：
+#        信令地址  wss://<公网IP>:7480（+ 接入令牌）
+#        TURN 地址 turn:<公网IP>:3478，用户名/密码与下方 --user 一致
+services:
+  signaling:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile.signaling
+    container_name: orangedesk-signaling
+    restart: unless-stopped
+    ports:
+      - "7480:7480"
+    environment:
+      ORANGE_HOST: 0.0.0.0
+      ORANGE_PORT: "7480"
+      # 接入令牌：客户端设置页需填写同一令牌，防止陌生设备接入
+      ORANGE_ACCESS_TOKEN: "change-me-to-a-long-random-secret"
+      # 挂载证书后启用 wss；两个变量必须同时提供
+      ORANGE_TLS_CERT: /etc/orangedesk/tls/fullchain.pem
+      ORANGE_TLS_KEY: /etc/orangedesk/tls/privkey.pem
+    volumes:
+      # 用 Let's Encrypt 或自签证书替换（目录内放 fullchain.pem / privkey.pem）
+      - ./tls:/etc/orangedesk/tls:ro
+
+  turn:
+    image: coturn/coturn:4.6
+    container_name: orangedesk-turn
+    restart: unless-stopped
+    # TURN 需要直接收发 UDP，host 网络最稳妥（避免 NAT 下端口映射破坏候选地址）
+    network_mode: host
+    command:
+      # 长期静态凭据（与客户端 TURN 设置的 username/credential 对应）
+      - --listening-port=3478
+      - --realm=turn.example.com
+      - --user=orange:turn.example.com:change-me-to-a-turn-password
+      - --min-port=49160
+      - --max-port=49200
+      - --fingerprint
+      # 禁止 TURN 服务器回连本机与内网段，防止被用作内网探针
+      - --denied-peer-ip=0.0.0.0-9.9.9.9
+      - --denied-peer-ip=11.0.0.0-127.255.255.255
+      - --no-tlsv1
+      - --no-tlsv1_1
+
+# 端口清单（云安全组需放行）：
+#   7480/tcp          wss 信令
+#   3478/udp + /tcp   TURN 分配（STUN/TURN）
+#   49160-49200/udp   TURN 中继媒体端口

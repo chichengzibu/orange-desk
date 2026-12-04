@@ -1,0 +1,83 @@
+/** 默认信令服务地址，开发环境可直接连接本机服务。 */
+export const DEFAULT_SIGNALING_URL = 'ws://127.0.0.1:7480'
+
+/** WebRTC 数据通道名称，双端必须使用同一标识。 */
+export const DATA_CHANNEL_LABEL = 'orangedesk-control'
+
+/** 心跳间隔（毫秒）。 */
+export const HEARTBEAT_INTERVAL = 20_000
+
+/** 设备被判定离线的心跳超时（毫秒）。 */
+export const DEVICE_TIMEOUT = 60_000
+
+/** 默认 STUN 服务器，仅用于公网环境发现候选地址。 */
+export const DEFAULT_ICE_SERVERS: RTCIceServer[] = [
+  { urls: 'stun:stun.l.google.com:19302' },
+]
+
+/** 连接策略：自动择优 / 仅直连 / 仅中继。 */
+export type ConnectionPreference = 'auto' | 'direct' | 'relay'
+
+/** P2P 建连超时（毫秒），超时后自动降级到中继。 */
+export const P2P_CONNECT_TIMEOUT = 8_000
+
+/** 中继模式下自动尝试升级为直连的间隔（毫秒）。 */
+export const P2P_UPGRADE_INTERVAL = 20_000
+
+/** 一次直连升级尝试的超时（毫秒）。 */
+export const P2P_UPGRADE_TIMEOUT = 8_000
+
+/** 连接质量采样间隔（毫秒）：1 秒采样让拥塞响应更快。 */
+export const QUALITY_SAMPLE_INTERVAL = 1_000
+
+/** 端到端加密信封版本。 */
+export const E2EE_VERSION = 1
+
+/** 会话密钥协商算法标识。 */
+export const ECDH_CURVE = 'P-256'
+
+/** AES-GCM 初始向量长度（字节）。 */
+export const E2EE_IV_BYTES = 12
+
+/** 加密协商等待上限（毫秒），超时后按明文继续并给出告警。 */
+export const E2EE_HANDSHAKE_TIMEOUT = 4_000
+
+// ---------- 接入与无人值守访问 ----------
+
+/** 无人值守访问口令最短长度。 */
+export const ACCESS_MIN_SECRET_LENGTH = 8
+
+/** 无人值守证明的域分隔前缀，防止跨协议复用。 */
+export const ACCESS_PROOF_CONTEXT = 'orangedesk:unattended:v1'
+
+/** 连续校验失败达到该次数后临时锁定。 */
+export const ACCESS_MAX_FAILURES = 5
+
+/** 锁定时长（毫秒）。 */
+export const ACCESS_LOCKOUT_MS = 5 * 60_000
+
+/** 防重放集合保留的最近会话数。 */
+export const ACCESS_REPLAY_CAPACITY = 512
+
+/** 设备组默认值；同组设备才能互相发现。 */
+export const DEFAULT_GROUP_ID = 'default'
+
+/** 单连接消息限流窗口（毫秒）。 */
+export const SIGNAL_RATE_WINDOW_MS = 1_000
+
+/** 单连接每窗口允许的消息数。 */
+export const SIGNAL_RATE_LIMIT = 120
+
+/** 单设备邀请限流窗口（毫秒）。 */
+export const INVITE_RATE_WINDOW_MS = 60_000
+
+/** 单设备每窗口允许的邀请数。 */
+export const INVITE_RATE_LIMIT = 10
+
+// ---------- 自适应画质 ----------
+
+/** 画质档位连续同向样本达到该数量后才切换；降档 1 秒即可生效。 */
+export const QUALITY_HYSTERESIS_DOWN = 1
+
+/** 升档比降档保守，1 秒采样下 4 秒确认，避免抖动。 */
+export const QUALITY_HYSTERESIS_UP = 4
