@@ -127,6 +127,7 @@
 | 42 | 隐私屏防窥 V2（对标 UU） | WDA 静默失败根因修复：遮挡窗隐藏创建 → `GetWindowDisplayAffinity` 回读校验（PowerShell 输出 `WDA-OK` 才显示）→ 校验失败只遮未共享屏，**控制端永不在远端看到遮挡**；UU 式双模式：隐私屏保（屏保级遮挡页：时钟/渐变/自定义 JPG/PNG ≤5MB）与关闭显示屏（`SC_MONITORPOWER` 2/1，退出会话自动点亮）；被控端工具栏「立即熄屏」 |
 | 43 | 全屏沉浸远控（对标 UU） | `window:set-full-screen`/`-get` IPC + preload；会话页 F11 / 双击画面 / 工具栏按钮切换，`body.session-fullscreen` 全局隐藏标题栏，页面头部隐藏、stage 去圆角铺满窗口 |
 | 44 | 异地连接与内网穿透文档 | 默认 STUN 换国内可达三件套（miwifi/bilibili/hitv）+ Google 海外兜底；README 新增「异地连接与内网穿透」小节：信令=会合点、中继即穿透、配对码跨网可行、三种无自建服务器路径；ARCHITECTURE 连接择优补同结论 |
+| 45 | v0.1.1 发布到 GitHub Releases | tag `v0.1.1` 指向 `646bb58`；资产 `orange-desk-0.1.1-win-x64.exe`（84.5 MiB）+ blockmap + `latest.yml`（SHA-512）；含防窥 V2、全屏沉浸与国内 STUN；仍未签名（cscInfo=null） |
 
 ### 待人工目视
 
