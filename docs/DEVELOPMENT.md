@@ -123,6 +123,7 @@
 | 38 | 4K144 超清档与硬件编码 | `ultra` 档（3840 宽 / p2pFps 144 / 50Mbps）、捕获上限 144、H.265/H.264/AV1 编码优先协商、四档自适应；HDR 经核验当前 WebRTC 栈不可行（采集仅 SDR），路线见 ARCHITECTURE 扩展点 |
 | 39 | 无感知剪贴板与拖拽即传 | 会话期签名轮询自动双向同步（防回环抑制窗），手动推送/拉取按钮移除；文件拖到画面即发送（最多 8 个）带高亮提示层 |
 | 40 | 游戏键位预设 | `game-presets.ts` 内置通用/FPS/赛车/动作/平台跳跃五套预设，设置页一键套用并保留手柄开关状态 |
+| 41 | v0.1.0 发布到 GitHub Releases | `electron-builder --publish always` 产出 `orange-desk-0.1.0-win-x64.exe`（84.5 MiB）+ blockmap + `latest.yml`（SHA-512），tag `v0.1.0` 指向 `6cca776`；客户端 electron-updater 可检测并增量更新（blockmap） |
 
 ### 待人工目视
 
