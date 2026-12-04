@@ -10,8 +10,14 @@ export const HEARTBEAT_INTERVAL = 20_000
 /** 设备被判定离线的心跳超时（毫秒）。 */
 export const DEVICE_TIMEOUT = 60_000
 
-/** 默认 STUN 服务器，仅用于公网环境发现候选地址。 */
+/**
+ * 默认 STUN 服务器：国内可达的小米/哔哩哔哩/湖南卫视优先，
+ * Google 作为海外兜底（国内不可达时仅该条目超时，不影响其余候选收集）。
+ */
 export const DEFAULT_ICE_SERVERS: RTCIceServer[] = [
+  { urls: 'stun:stun.miwifi.com:3478' },
+  { urls: 'stun:stun.chat.bilibili.com:3478' },
+  { urls: 'stun:stun.hitv.com:3478' },
   { urls: 'stun:stun.l.google.com:19302' },
 ]
 

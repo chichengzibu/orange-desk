@@ -7,6 +7,7 @@ export const en: Record<MessageKey, string> = {
   'common.offline': 'Offline',
   'common.unattended': 'Unattended',
   'common.unknownDevice': 'Unknown device',
+  'common.clear': 'Clear',
   'common.cancel': 'Cancel',
   'common.keyR': 'R',
   'common.keyT': 'T',
@@ -146,6 +147,10 @@ export const en: Record<MessageKey, string> = {
   'session.privacyManualToggle': 'Privacy screen toggled manually; restored after the session ends',
   'session.audioShared': 'System audio is shared with the picture',
   'session.audioNotCaptured': 'No system audio captured (enable it in Settings)',
+  'session.screenOffNow': 'Turn displays off now',
+  'session.enterFullscreen': 'Fullscreen',
+  'session.exitFullscreen': 'Exit fullscreen',
+  'session.fullscreenHint': 'Double-click the picture or press F11 to toggle fullscreen',
   'session.encryptedChannelHint':
     'Files, clipboard, audio, keyboard and mouse all travel through the end-to-end encrypted channel',
   'session.transfersTitle': 'File transfers',
@@ -208,7 +213,16 @@ export const en: Record<MessageKey, string> = {
   'settings.captureFpsHint': 'Adaptive quality may still lower the frame rate within the tier; this is only a cap.',
   'settings.privacyScreen': 'Enable privacy screen during sessions (host)',
   'settings.privacyScreenHint':
-    'Covers displays that are not shared so bystanders cannot peek; on Windows 10 2004+ the cover is invisible to the remote side, which still sees the real desktop. Ctrl+Alt+P toggles it any time during a session; it closes automatically when the session ends.',
+    'Covers the host physical displays during a session so bystanders cannot peek; the controller always sees the real desktop. Ctrl+Alt+P toggles it any time during a session; it closes automatically when the session ends.',
+  'settings.privacyModeLabel': 'Anti-peek mode',
+  'settings.privacyModeScreensaver': 'Privacy screensaver (screens a cover page, remote unaffected)',
+  'settings.privacyModeScreenOff': 'Turn displays off (physical screens sleep)',
+  'settings.privacyModeHint':
+    'Privacy screensaver covers physical screens with a screensaver page (on Windows 10 2004+ capture-exclusion is verified so the remote still sees the real desktop; unsupported machines automatically cover only unshared displays). Turn displays off sleeps the monitors; remote input wakes them, best for watch-only sessions.',
+  'settings.privacyImageLabel': 'Custom screensaver image',
+  'settings.privacyImagePlaceholder': 'Leave empty to use the built-in screensaver (clock + gradient)',
+  'settings.privacyImagePick': 'Pick image…',
+  'settings.privacyImageHint': 'JPG / PNG up to 5 MB; leave empty for the built-in screensaver.',
   'settings.sectionGamepad': 'Gamepad mapping',
   'settings.gamepadEnable': 'Enable gamepad control during sessions (controller)',
   'settings.gamepadHint':

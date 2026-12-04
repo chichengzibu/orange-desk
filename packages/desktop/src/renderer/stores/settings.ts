@@ -25,6 +25,8 @@ const CAPTURE_BOUNDS_KEY = 'orangedesk.captureBounds'
 const CAPTURE_AUDIO_KEY = 'orangedesk.captureAudio'
 const CAPTURE_FPS_KEY = 'orangedesk.captureMaxFrameRate'
 const PRIVACY_SCREEN_KEY = 'orangedesk.privacyScreen'
+const PRIVACY_MODE_KEY = 'orangedesk.privacyMode'
+const PRIVACY_IMAGE_KEY = 'orangedesk.privacyImage'
 const CONNECTION_CONFIG_KEY = 'orangedesk.connectionConfig'
 const ACCESS_TOKEN_KEY = 'orangedesk.accessToken'
 const GROUP_ID_KEY = 'orangedesk.groupId'
@@ -131,6 +133,12 @@ export const useSettingsStore = defineStore('settings', () => {
   const captureSourceName = ref(localStorage.getItem(CAPTURE_SOURCE_KEY) ?? '')
   /** 被控端会话期间是否自动开启隐私屏（默认开启）。 */
   const privacyScreen = ref(localStorage.getItem(PRIVACY_SCREEN_KEY) !== 'off')
+  /** 防窥模式：screensaver=隐私屏保（遮挡页，远端不受影响）/ screenoff=关闭显示屏。 */
+  const privacyMode = ref<'screensaver' | 'screenoff'>(
+    localStorage.getItem(PRIVACY_MODE_KEY) === 'screenoff' ? 'screenoff' : 'screensaver',
+  )
+  /** 自定义屏保图片的本地路径（空串使用内置屏保页）。 */
+  const privacyImage = ref(localStorage.getItem(PRIVACY_IMAGE_KEY) ?? '')
   /** 所选屏幕在虚拟桌面中的边界，用于负坐标副屏的输入换算。 */
   const captureBounds = ref<DisplayBounds | null>(readCaptureBounds())
   /** 连接策略与 ICE/TURN 配置。 */
@@ -175,6 +183,16 @@ export const useSettingsStore = defineStore('settings', () => {
   watch(privacyScreen, (on) => {
     if (on) localStorage.removeItem(PRIVACY_SCREEN_KEY)
     else localStorage.setItem(PRIVACY_SCREEN_KEY, 'off')
+  })
+
+  watch(privacyMode, (mode) => {
+    if (mode === 'screenoff') localStorage.setItem(PRIVACY_MODE_KEY, 'screenoff')
+    else localStorage.removeItem(PRIVACY_MODE_KEY)
+  })
+
+  watch(privacyImage, (path) => {
+    if (path) localStorage.setItem(PRIVACY_IMAGE_KEY, path)
+    else localStorage.removeItem(PRIVACY_IMAGE_KEY)
   })
 
   watch(captureBounds, (bounds) => {
@@ -251,6 +269,8 @@ export const useSettingsStore = defineStore('settings', () => {
     captureMaxFrameRate,
     captureBounds,
     privacyScreen,
+    privacyMode,
+    privacyImage,
     connection,
     accessToken,
     groupId,

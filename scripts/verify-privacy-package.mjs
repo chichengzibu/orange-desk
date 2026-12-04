@@ -39,6 +39,31 @@ check('隐私屏默认开启且可持久化', settingsStore.includes("orangedesk
 check('设置页可关闭隐私屏', read('packages/desktop/src/renderer/views/SettingsView.vue').includes('settings.privacyScreen'))
 check('会话页可手动切换隐私屏', read('packages/desktop/src/renderer/views/SessionView.vue').includes('togglePrivacy'))
 
+// ---- 隐私屏 V2：WDA 回读校验 + UU 式双模式 + 自定义屏保图片 ----
+check('WDA 设置后回读校验（静默失败不再露出遮挡）', cover.includes('GetWindowDisplayAffinity') && cover.includes('WDA-OK'))
+check('遮挡窗先隐藏创建、校验后才显示', cover.includes('show: false') && cover.includes('showInactive()'))
+check('WDA 校验失败只遮未共享屏', /!wdaOk\s*&&\s*captured/.test(cover))
+check('关闭显示屏模式（SC_MONITORPOWER）', cover.includes('0x0112') && cover.includes('0xF170') && cover.includes('SendMessageW'))
+check('隐私屏退出时点亮屏幕', cover.includes('PWR-DONE') && /hide\s*\(/.test(cover))
+check('防窥双模式贯通 IPC（mode 透传）', ipcSource.includes("PrivacyScreenOff: 'privacy:screen-off'") && ipcHandlers.includes("'screenoff'"))
+check('preload 暴露 screenOff 与 pickImage', preload.includes('screenOff') && preload.includes('pickImage') && ipcSource.includes("DialogPickImage: 'dialog:pick-image'"))
+check('设置页持久化防窥模式与图片', settingsStore.includes('orangedesk.privacyMode') && settingsStore.includes('orangedesk.privacyImage'))
+check('会话发起时传入模式与图片', sessionStore.includes('mode: settings.privacyMode') && sessionStore.includes('imagePath'))
+check('自定义图片限额（JPG/PNG ≤5MB）', cover.includes('5 * 1024 * 1024') && cover.includes(';base64,'))
+
+// ---- 全屏沉浸模式（对标 UU 全屏远控） ----
+check('全屏 IPC 通道已定义', ipcSource.includes("WindowSetFullScreen: 'window:set-full-screen'") && ipcSource.includes("WindowFullScreenGet: 'window:full-screen-get'"))
+check('主进程 setFullScreen 隐藏菜单', ipcHandlers.includes('setFullScreen(') && ipcHandlers.includes('setMenuBarVisibility(false)'))
+check('preload 暴露 window.setFullScreen/isFullScreen', preload.includes('setFullScreen') && preload.includes('isFullScreen'))
+const sessionView = read('packages/desktop/src/renderer/views/SessionView.vue')
+check('会话页 F11 + 双击切全屏', sessionView.includes("'F11'") && sessionView.includes('@dblclick="toggleFullscreen"'))
+check('全屏时隐藏全局标题栏（body 类）', sessionView.includes("classList.toggle('session-fullscreen'") && read('packages/desktop/src/renderer/assets/main.css').includes('body.session-fullscreen'))
+check('全屏样式画面铺满', sessionView.includes('.stage-fullscreen'))
+
+// ---- 国内可达 STUN（无自建 TURN 时的异地穿透体验） ----
+const constants = read('packages/shared/src/constants.ts')
+check('默认 STUN 以国内服务为主', ['stun.miwifi.com', 'stun.chat.bilibili.com', 'stun.hitv.com'].every((host) => constants.includes(host)))
+
 // ---- 打包：electron-builder 配置与脚本 ----
 check('electron-builder 配置存在', existsSync(join(root, 'packages/desktop/electron-builder.yml')))
 const builder = read('packages/desktop/electron-builder.yml')

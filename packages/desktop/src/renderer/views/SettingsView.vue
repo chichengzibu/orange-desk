@@ -115,6 +115,11 @@ function applyPreset(event: Event): void {
   select.value = ''
 }
 
+async function pickPrivacyImage(): Promise<void> {
+  const path = await window.orangedesk.dialog?.pickImage()
+  if (path) settings.privacyImage = path
+}
+
 const preferenceOptions = [
   { value: 'auto', labelKey: 'settings.prefAuto' },
   { value: 'direct', labelKey: 'settings.prefDirect' },
@@ -397,6 +402,23 @@ onBeforeUnmount(() => {
       <p class="hint">
         {{ t('settings.privacyScreenHint') }}
       </p>
+      <template v-if="settings.privacyScreen">
+        <label class="label" for="privacy-mode">{{ t('settings.privacyModeLabel') }}</label>
+        <select id="privacy-mode" class="input" v-model="settings.privacyMode">
+          <option value="screensaver">{{ t('settings.privacyModeScreensaver') }}</option>
+          <option value="screenoff">{{ t('settings.privacyModeScreenOff') }}</option>
+        </select>
+        <p class="hint">{{ t('settings.privacyModeHint') }}</p>
+        <template v-if="settings.privacyMode === 'screensaver'">
+          <label class="label" for="privacy-image">{{ t('settings.privacyImageLabel') }}</label>
+          <div class="row">
+            <input id="privacy-image" class="input mono" v-model="settings.privacyImage" :placeholder="t('settings.privacyImagePlaceholder')" />
+            <button class="btn btn-sm" @click="pickPrivacyImage">{{ t('settings.privacyImagePick') }}</button>
+            <button v-if="settings.privacyImage" class="btn btn-sm" @click="settings.privacyImage = ''">{{ t('common.clear') }}</button>
+          </div>
+          <p class="hint">{{ t('settings.privacyImageHint') }}</p>
+        </template>
+      </template>
     </section>
 
     <section class="card section">

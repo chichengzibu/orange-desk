@@ -964,11 +964,14 @@ export const useSessionStore = defineStore('session', () => {
       incoming.value = null
       error.value = null
 
-      // 被控端隐私屏：遮挡未共享出去的显示器，防止旁人窥屏（Ctrl+Alt+P 可随时切换）
+      // 被控端隐私屏（对标 UU 防窥模式）：屏保遮挡或关闭显示屏；
+      // 屏保模式下 Windows 会校验遮挡页对捕获不可见，远端始终看到真实桌面（Ctrl+Alt+P 可随时切换）
       if (settings.privacyScreen && window.orangedesk.privacy) {
         void window.orangedesk.privacy.set(true, {
           statusText: t('store.sessionActiveStatus', { name: remoteDevice.value?.name ?? t('common.unknownDevice') }),
           capturedDisplayId: selected?.displayId ?? sources[0]?.displayId ?? '',
+          mode: settings.privacyMode,
+          ...(settings.privacyImage ? { imagePath: settings.privacyImage } : {}),
         })
       }
 

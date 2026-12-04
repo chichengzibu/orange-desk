@@ -1,6 +1,6 @@
 import { readFileSync, existsSync } from 'node:fs'
 import { basename } from 'node:path'
-import { app, clipboard, desktopCapturer, ipcMain, nativeImage, screen, shell } from 'electron'
+import { app, clipboard, desktopCapturer, dialog, ipcMain, nativeImage, screen, shell } from 'electron'
 import {
   IpcChannel,
   type AccessProofParts,
@@ -279,6 +279,22 @@ export function registerIpcHandlers({
   // 最小化到托盘：关闭窗口后程序继续在后台运行，可随时从托盘唤起。
   ipcMain.on(IpcChannel.WindowHideToTray, () => getMainWindow()?.hide())
 
+  // 会话全屏（对标 UU 全屏远控）：进入时隐藏系统菜单，退出时恢复。
+  ipcMain.handle(IpcChannel.WindowSetFullScreen, (_event, full: unknown) => {
+    const win = getMainWindow()
+    if (!win) return false
+    const target = full === true
+    if (target) {
+      win.setMenuBarVisibility(false)
+      win.setFullScreen(true)
+    } else {
+      win.setFullScreen(false)
+      win.setMenuBarVisibility(true)
+    }
+    return win.isFullScreen()
+  })
+  ipcMain.handle(IpcChannel.WindowFullScreenGet, () => getMainWindow()?.isFullScreen() ?? false)
+
   ipcMain.handle(IpcChannel.AutoLaunchGet, () => autoLaunch.isEnabled())
   ipcMain.handle(IpcChannel.AutoLaunchSet, (_event, enabled: unknown) =>
     autoLaunch.setEnabled(enabled === true),
@@ -295,6 +311,8 @@ export function registerIpcHandlers({
         ...(typeof record.capturedDisplayId === 'string'
           ? { capturedDisplayId: record.capturedDisplayId }
           : {}),
+        ...(record.mode === 'screenoff' ? { mode: 'screenoff' as const } : { mode: 'screensaver' as const }),
+        ...(typeof record.imagePath === 'string' ? { imagePath: record.imagePath } : {}),
       })
     } else {
       privacy.hide()
@@ -302,6 +320,16 @@ export function registerIpcHandlers({
     return privacy.isVisible
   })
   ipcMain.handle(IpcChannel.PrivacyGet, () => privacy.isVisible)
+  ipcMain.handle(IpcChannel.PrivacyScreenOff, () => privacy.screenOff())
+
+  // 隐私屏自定义图片选择器（对标 UU 自定义隐私屏保）
+  ipcMain.handle(IpcChannel.DialogPickImage, async () => {
+    const result = await dialog.showOpenDialog({
+      properties: ['openFile'],
+      filters: [{ name: 'Image', extensions: ['jpg', 'jpeg', 'png'] }],
+    })
+    return result.canceled ? '' : (result.filePaths[0] ?? '')
+  })
 
   // 外部链接统一交给系统浏览器处理。
   ipcMain.on(IpcChannel.ShellOpenExternal, (_event, url: string) => {

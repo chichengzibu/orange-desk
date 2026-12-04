@@ -167,6 +167,32 @@ async function togglePrivacy(): Promise<void> {
   })
 }
 
+/** 立即熄灭被控端物理显示屏（对标 UU「关闭显示屏」；远端输入会唤醒）。 */
+async function screenOffNow(): Promise<void> {
+  if (window.orangedesk.privacy?.screenOff) await window.orangedesk.privacy.screenOff()
+}
+
+/** 全屏沉浸模式（对标 UU）：F11 或双击画面切换，隐藏标题栏与页面头部。 */
+const fullscreen = ref(false)
+
+async function toggleFullscreen(): Promise<void> {
+  const apiWindow = window.orangedesk.window
+  if (!apiWindow?.setFullScreen) return
+  fullscreen.value = await apiWindow.setFullScreen(!fullscreen.value)
+  applyFullscreenChrome(fullscreen.value)
+}
+
+function applyFullscreenChrome(full: boolean): void {
+  document.body.classList.toggle('session-fullscreen', full)
+}
+
+function onFullscreenKeydown(event: KeyboardEvent): void {
+  if (event.key === 'F11') {
+    event.preventDefault()
+    void toggleFullscreen()
+  }
+}
+
 function onPointerLockChange(): void {
   pointerLocked.value = document.pointerLockElement != null
 }
@@ -297,8 +323,11 @@ const statusLabelKey = {
 onMounted(async () => {
   driver.value = await api.input.getInfo()
   privacyOn.value = (await api.privacy?.get()) ?? false
+  fullscreen.value = (await api.window?.isFullScreen?.()) ?? false
+  applyFullscreenChrome(fullscreen.value)
   window.addEventListener('keydown', onKeyDown)
   window.addEventListener('keyup', onKeyUp)
+  window.addEventListener('keydown', onFullscreenKeydown)
   document.addEventListener('pointerlockchange', onPointerLockChange)
 })
 
@@ -318,6 +347,8 @@ watch(
 onUnmounted(() => {
   window.removeEventListener('keydown', onKeyDown)
   window.removeEventListener('keyup', onKeyUp)
+  window.removeEventListener('keydown', onFullscreenKeydown)
+  applyFullscreenChrome(false)
   document.removeEventListener('pointerlockchange', onPointerLockChange)
   if (document.pointerLockElement) document.exitPointerLock()
   gamepadBridge.stop()
@@ -325,7 +356,7 @@ onUnmounted(() => {
 </script>
 
 <template>
-  <div class="page session-page">
+  <div class="page session-page" :class="{ 'session-page-fullscreen': fullscreen }">
     <div class="session-header">
       <div>
         <h1 class="page-title">{{ sessionStore.remoteDevice?.name ?? t('session.title') }}</h1>
@@ -351,10 +382,11 @@ onUnmounted(() => {
       <div
         ref="stageRef"
         class="stage card"
-        :class="{ 'stage-drag-active': dragActive }"
+        :class="{ 'stage-drag-active': dragActive, 'stage-fullscreen': fullscreen }"
         @dragover="onStageDragOver"
         @dragleave="onStageDragLeave"
         @drop="onStageDrop"
+        @dblclick="toggleFullscreen"
       >
         <div v-if="dragActive" class="drag-overlay">{{ t('session.dropToSendFiles') }}</div>
         <template v-if="isController">
@@ -419,6 +451,9 @@ onUnmounted(() => {
       <div class="toolbar card">
         <input ref="fileInput" class="visually-hidden" type="file" @change="onFilePicked" />
         <button class="btn btn-sm" :disabled="!isConnected" @click="fileInput?.click()">{{ t('session.sendFile') }}</button>
+        <button class="btn btn-sm" @click="toggleFullscreen">
+          {{ fullscreen ? t('session.exitFullscreen') : t('session.enterFullscreen') }}
+        </button>
         <button
           v-if="sessionStore.connectionMode === 'relay' && isController"
           class="btn btn-sm"
@@ -455,6 +490,9 @@ onUnmounted(() => {
         <template v-if="!isController">
           <button class="btn btn-sm" @click="togglePrivacy">
             {{ privacyOn ? t('session.privacyOff') : t('session.privacyOn') }}
+          </button>
+          <button class="btn btn-sm" @click="screenOffNow">
+            {{ t('session.screenOffNow') }}
           </button>
           <span class="toolbar-hint">
             {{ sessionStore.audioCaptured ? t('session.audioShared') : t('session.audioNotCaptured') }}
@@ -537,6 +575,30 @@ onUnmounted(() => {
 .stage-drag-active {
   outline: 2px dashed var(--primary, #f97316);
   outline-offset: -2px;
+}
+
+/* 全屏沉浸：去 padding、隐藏页面头部，画面卡片铺满整个窗口。 */
+.session-page-fullscreen {
+  max-width: none;
+  padding: 0;
+  gap: 0;
+}
+
+.session-page-fullscreen .session-header {
+  display: none;
+}
+
+.stage-fullscreen {
+  border-radius: 0;
+  border: none;
+}
+
+.stage-fullscreen .remote-video,
+.stage-fullscreen .remote-image {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  background: #000;
 }
 
 .drag-overlay {

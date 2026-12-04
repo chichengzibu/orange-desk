@@ -68,6 +68,16 @@ a {
   overflow: auto;
 }
 
+/* 会话全屏沉浸模式（对标 UU）：隐藏标题栏，画面铺满窗口。 */
+body.session-fullscreen .app-header,
+body.session-fullscreen header.header {
+  display: none;
+}
+
+body.session-fullscreen .app-main {
+  overflow: hidden;
+}
+
 .page {
   width: min(100%, 1060px);
   margin: 0 auto;

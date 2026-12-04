@@ -91,6 +91,8 @@ export interface OrangeDeskApi {
     toggleMaximize(): void
     close(): void
     hideToTray(): void
+    setFullScreen(full: boolean): Promise<boolean>
+    isFullScreen(): Promise<boolean>
   }
   shell: {
     openExternal(url: string): void
@@ -103,9 +105,14 @@ export interface OrangeDeskApi {
   privacy: {
     set(
       enabled: boolean,
-      options?: { statusText?: string; capturedDisplayId?: string },
+      options?: { statusText?: string; capturedDisplayId?: string; mode?: 'screensaver' | 'screenoff'; imagePath?: string },
     ): Promise<boolean>
     get(): Promise<boolean>
+    screenOff(): Promise<boolean>
+  }
+  /** 选择隐私屏自定义图片，返回本地路径（取消为空串）。 */
+  dialog: {
+    pickImage(): Promise<string>
   }
   /** 界面语言设置：同步给主进程（托盘、隐私屏等原生文案随语言切换）。 */
   locale: {
@@ -167,6 +174,8 @@ const api: OrangeDeskApi = {
     toggleMaximize: () => ipcRenderer.send(IpcChannel.WindowMaximize),
     close: () => ipcRenderer.send(IpcChannel.WindowClose),
     hideToTray: () => ipcRenderer.send(IpcChannel.WindowHideToTray),
+    setFullScreen: (full) => ipcRenderer.invoke(IpcChannel.WindowSetFullScreen, full),
+    isFullScreen: () => ipcRenderer.invoke(IpcChannel.WindowFullScreenGet),
   },
   shell: {
     openExternal: (url) => ipcRenderer.send(IpcChannel.ShellOpenExternal, url),
@@ -178,6 +187,10 @@ const api: OrangeDeskApi = {
   privacy: {
     set: (enabled, options) => ipcRenderer.invoke(IpcChannel.PrivacySet, { enabled, ...(options ?? {}) }),
     get: () => ipcRenderer.invoke(IpcChannel.PrivacyGet),
+    screenOff: () => ipcRenderer.invoke(IpcChannel.PrivacyScreenOff),
+  },
+  dialog: {
+    pickImage: () => ipcRenderer.invoke(IpcChannel.DialogPickImage),
   },
   locale: {
     set: (setting) => ipcRenderer.send(IpcChannel.LocaleSet, setting),

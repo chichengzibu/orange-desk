@@ -80,7 +80,9 @@
 
 ### 连接择优
 
-`ConnectionConfig`（策略、ICE 候选策略、TURN、候选池）持久化在渲染层本地设置，由 `buildIceServers()` 转换为 `RTCPeerConnection` 配置。`PeerSession.sampleQuality()` 基于 `getStats()` 读取 selected candidate-pair 判断 `host/srflx/prflx/relay` 路径，并计算 RTT 与上下行码率，会话页每 2 秒刷新。
+`ConnectionConfig`（策略、ICE 候选策略、TURN、候选池）持久化在渲染层本地设置，由 `buildIceServers()` 转换为 `RTCPeerConnection` 配置。默认 `DEFAULT_ICE_SERVERS` 以国内可达 STUN 为主（`stun.miwifi.com`、`stun.chat.bilibili.com`、`stun.hitv.com`），Google STUN 仅作海外兜底。`PeerSession.sampleQuality()` 基于 `getStats()` 读取 selected candidate-pair 判断 `host/srflx/prflx/relay` 路径，并计算 RTT 与上下行码率，会话页每 2 秒刷新。
+
+**异地/NAT 后连接模型（对标 UU）**：信令服务器是两端唯一的必经会合点，本身可部署在任何公网可达位置；打洞失败时中继通道即内置的穿透兜底，客户端无需 frp/端口映射，配对码授权仅在被控端本地校验、与网络拓扑无关。
 
 中继不关闭重连可能：`tryUpgrade()` 新建独立 P2P 会话，通过 `path-upgrade` 三阶段消息与对端同步切换，成功后释放中继采集与中继会话，失败则清理并保留中继。
 
