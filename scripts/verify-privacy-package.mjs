@@ -22,7 +22,11 @@ check('遮挡窗鼠标点击穿透（远端仍可操作）', cover.includes('set
 check('主窗口关闭后台节流（遮挡期间采集不停）', read('packages/desktop/src/main/window.ts').includes('backgroundThrottling: false'))
 check('非 Windows 只遮挡未共享屏', cover.includes('capturedDisplayId'))
 const mainSource = read('packages/desktop/src/main/index.ts')
-check('全局快捷键 Ctrl+Alt+P', mainSource.includes("globalShortcut.register('CommandOrControl+Alt+P'"))
+check(
+  '全局快捷键 Ctrl+Alt+P（注册失败自动重试）',
+  mainSource.includes("registerPrivacyShortcut('CommandOrControl+Alt+P')") &&
+    mainSource.includes("globalShortcut.register(accelerator, () => privacy.toggle())"),
+)
 check('退出应用关闭隐私屏', mainSource.includes('privacy.hide()'))
 check('托盘菜单含隐私屏开关（i18n 词典）', read('packages/desktop/src/main/i18n.ts').includes('tray.privacy') && mainSource.includes("msg('tray.privacy')"))
 const ipcHandlers = read('packages/desktop/src/main/ipc.ts')

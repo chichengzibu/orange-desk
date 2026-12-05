@@ -20,7 +20,7 @@
 | `npm run start:signaling` | 以构建产物启动信令服务 |
 | `npm run package:win` / `package:mac` / `package:linux` | electron-builder 生成 NSIS / DMG / AppImage+deb 安装包 |
 | `npm run clean` | 清理构建产物 |
-| `npm run verify` | 全量构建 + 364 项自动化检查（见下） |
+| `npm run verify` | 全量构建 + 369 项自动化检查（见下） |
 | `npm run verify:joint` | 连接**真实信令服务进程**，双端角色走完整链路并对照验证清单 |
 | `npm run verify:gui` | 自动拉起两个 Electron 实例，经 CDP 驱动真实界面完成连接 |
 | `npm run verify:timeout` | 独立信令 + 双 Electron 实例：验证邀请无应答 30s 超时自解锁、超时后重试正常建立（9 项） |
@@ -41,7 +41,7 @@
 | `verify-access.mjs` | 28 | 接入令牌、设备组隔离、双层限流、会话 id 唯一性、HMAC 证明与 `AccessGuard` 锁定/防重放 |
 | `verify-adaptive.mjs` | 29 | 画质档位（含 4K144 超清档）、压力折算、非对称滞回、配置变更与中继收敛 |
 | `verify-trusted-device.mjs` | 13 | 已记住设备：密钥交换、持久化、验真、重放与篡改拒绝 |
-| `verify-user-features.mjs` | 73 | 手绘橘子图标、自启动、托盘常驻与单实例锁、会话建立超时兜底（邀请无应答走 cancel 收尾、被控端卡 connecting 自解锁、超时后不补发 session-end 防错误文案覆盖）、手柄映射与键位预设、多屏负坐标、低延迟参数、自动更新（electron-updater + GitHub Releases、设置页打开即同步状态）、无感知剪贴板同步、拖拽即传文件、4K144 超清档与硬件编码优先协商 |
+| `verify-user-features.mjs` | 78 | 手绘橘子图标、自启动、托盘常驻与单实例锁、会话建立超时兜底（邀请无应答走 cancel 收尾、被控端卡 connecting 自解锁、超时后不补发 session-end 防错误文案覆盖）、渲染进程崩溃/无响应兜底（先解除隐私屏遮挡再恢复界面、关窗同步解除遮挡、快捷键注册失败重试、遮挡页快捷键提示）、手柄映射与键位预设、多屏负坐标、低延迟参数、自动更新（electron-updater + GitHub Releases、设置页打开即同步状态）、无感知剪贴板同步、拖拽即传文件、4K144 超清档与硬件编码优先协商 |
 | `verify-wss.mjs` | 6 | TLS 证书加载、wss 握手与注册往返、TLS 端口拒绝明文、明文模式对照 |
 | `verify-privacy-package.mjs` | 51 | 隐私屏 IPC/遮挡窗/WDA 回读校验/校验失败按主显示器兜底不加遮挡/捕获源 displayId 统一为 Electron 数字 id/鼠标穿透/后台节流/快捷键/自动开关/防窥双模式/自定义屏保图片/全屏沉浸/国内 STUN，electron-builder 目标与图标资产 |
 | `verify-wol-turn.mjs` | 16 | 远程开机：魔术包结构、MAC 归一化、定向广播、离线 MAC 记忆、wol-request→wol-notify 转发、wol-status→wol-result 回执、在线/未登记/跨组拒绝；TURN REST：HMAC 凭据签发与校验、令牌 401、超长 400、no-store、未启用 503、username 过期判定 |
@@ -91,7 +91,7 @@
 | --- | --- | --- |
 | 1 | `npm run typecheck` 无错误 | 三包 strict 模式 exit 0 |
 | 2 | `npm run build` 全部成功 | 主进程 / 预加载 / 渲染层产物齐全 |
-| 3 | `npm run verify` 364 项全部通过 | 15 个脚本，0 失败 |
+| 3 | `npm run verify` 369 项全部通过 | 15 个脚本，0 失败 |
 | 4 | 信令服务健康检查通过 | `/healthz` 返回 `{status:"ok",devices:0,sessions:0}` |
 | 5 | 两台客户端可互相发现 | 真机两端设备列表互含对方，信令状态均为 connected |
 | 6 | 配对码错误时连接被拒绝 | 真机：被控端弹窗 → 点允许 → 拒绝；服务会话数 0，控制端提示「配对码不正确」 |
@@ -137,6 +137,7 @@
 | 45 | v0.1.1 发布到 GitHub Releases | tag `v0.1.1` 指向 `646bb58`；资产 `orange-desk-0.1.1-win-x64.exe`（84.5 MiB）+ blockmap + `latest.yml`（SHA-512）；含防窥 V2、全屏沉浸与国内 STUN；仍未签名（cscInfo=null） |
 | 46 | 中继增强：音频 / 帧加密 / 帧差跳帧 | verify-relay 20→35 项：PCM16 base64 往返与 3:1 降采样精度、`frameHasChanged` 相同/差异/尺寸不一致三态、`encryptedFrames` 写入 relay-start、加密帧走 `relay-data` 信封带 `encrypted` 标记、积压 >2MB 丢帧保业务数据、store/采集/播放/音量控件源码断言；被控端 AudioWorklet 采集环回声音 → 16kHz PCM 分块走加密数据通道，控制端 ~100ms 抖动缓冲顺序播放；静态画面跳帧 + 2s 心跳兜底 |
 | 47 | 会话建立超时兜底（真机配对码测试暴露） | 真机以配对码连正式安装版时反复收到 `reject-busy`：目标端本地 session store 卡在非 idle，拒绝所有新连接（服务端 `/healthz sessions=0`，纯客户端状态机问题）。新增 `INVITE_RESPONSE_TIMEOUT`(30s)/`HOST_CONNECT_TIMEOUT`(30s)：控制端发 invite 后被控端不应答则超时发 `session-cancel` 关闭对方弹窗并 `fail`→复位；被控端接受邀请后收不到 offer/通道建不起则超时释放屏幕捕获并复位；`signaling.on('error')` 对 inviting 控制端 / connecting 被控端即时复位。verify-user-features 69→72 项；新增 `verify:timeout` 双实例真机回归 9/9（含超时复位、弹窗清理、重试建连与 SAS 一致） |
+| 48 | 渲染进程崩溃兜底：桌面绝不被隐私屏锁死（「退不出去/只有虚拟屏」审查） | 审查确认此前主进程对渲染层死亡**零处理**（`render-process-gone`/`unresponsive` grep 0 命中），主窗口 `frame:false` + 遮挡窗 `screen-saver` 常置顶——渲染层若在会话中崩溃，用户无任何退出通道。修复三处：①`window.ts` 监听 `render-process-gone`（排除 clean-exit/退出中）与 `unresponsive`（10s 宽限期防误伤），触发即 `onRendererLost`（主进程注入 `privacy.hide()`+托盘刷新）再重载界面，失败则重建窗口，连续恢复上限 3 次；②`WindowClose` 处理器先 `privacy.hide()` 再关窗——后台常驻语义下窗口即会话 UI，窗关遮挡必同步解除；③`Ctrl+Alt+P` 注册失败（被其他程序占用）自动重试 5 次，遮挡页始终显示快捷键提示与默认状态文案（`privacy.hint`/`privacy.status` 落进遮挡页）。verify-user-features 73→78 项 |
 
 ### 待人工目视
 

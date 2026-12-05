@@ -100,20 +100,22 @@ try {
     await sleep(500)
   }
   console.log('[本机]', state?.localCode, '| 设备列表:', JSON.stringify(state?.devices))
-  const target = (state?.devices ?? []).find((d) => d.code === TARGET_CODE)
-  if (!target) {
-    console.log('!! 目标设备 866145 不在线')
+  if (!state?.devices?.length) {
+    console.log('!! 信令上没有其他设备')
     process.exitCode = 2
   } else {
-    console.log('[目标]', JSON.stringify(target))
+    // 驱动真实 UI：点设备卡 → 填目标配对码 → 确认（device-list 不含远端 pairingCode，不能按 code 匹配）
+    const clicked = await page.click('.device-card .btn-primary')
+    console.log('[点击设备卡]', clicked)
+    for (let i = 0; i < 10 && !(await page.evaluate('(() => !!document.querySelector("#pairing-code"))()')); i++) await sleep(400)
+    await page.setInput('#pairing-code', TARGET_CODE)
+    await page.click('.dialog .btn-primary')
     const invited = await page.evaluate(`(() => {
       const pinia = document.querySelector('#app').__vue_app__.config.globalProperties.$pinia;
-      const devices = pinia._s.get('devices');
-      const host = devices.devices.find((d) => d.pairingCode === ${JSON.stringify(TARGET_CODE)});
-      if (!host) return false;
-      return pinia._s.get('session').invite(host);
+      const s = pinia.state.value.session;
+      return { state: s.state, role: s.role, error: s.error };
     })()`)
-    console.log('[invite 返回]', invited)
+    console.log('[invite 后]', JSON.stringify(invited))
     for (let round = 0; round < 6; round++) {
       const t0 = Date.now()
       let outcome = null
@@ -137,15 +139,13 @@ try {
         break
       }
       await sleep(2_000)
-      // 复位错误提示后重试
-      await page.evaluate(`(() => { const pinia = document.querySelector('#app').__vue_app__.config.globalProperties.$pinia; pinia._s.get('session').reset(); return true })()`)
-      await page.evaluate(`(() => {
-        const pinia = document.querySelector('#app').__vue_app__.config.globalProperties.$pinia;
-        const devices = pinia._s.get('devices');
-        const host = devices.devices.find((d) => d.pairingCode === ${JSON.stringify(TARGET_CODE)});
-        if (!host) return false;
-        return pinia._s.get('session').invite(host);
-      })()`)
+      // 复位错误提示后经 UI 重发
+      await page.evaluate(`(() => { location.hash = '#/'; const btn = document.querySelector('.toast button'); if (btn) btn.click(); return true })()`)
+      await sleep(500)
+      await page.click('.device-card .btn-primary')
+      for (let i = 0; i < 10 && !(await page.evaluate('(() => !!document.querySelector("#pairing-code"))()')); i++) await sleep(400)
+      await page.setInput('#pairing-code', TARGET_CODE)
+      await page.click('.dialog .btn-primary')
     }
   }
 } catch (error) {

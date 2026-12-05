@@ -11,7 +11,7 @@ import { InputInjector } from './services/input-injector.js'
 import { PrivacyCoverService } from './services/privacy-cover.js'
 import { TrustedDeviceStore } from './services/trusted-device-store.js'
 import { UpdateService } from './services/update-service.js'
-import { createMainWindow, getMainWindow } from './window.js'
+import { createMainWindow, getMainWindow, markAppQuitting } from './window.js'
 
 const userDataPath = app.getPath('userData')
 const access = new AccessStore(join(userDataPath, 'access.json'))
@@ -29,6 +29,27 @@ const injector = new InputInjector()
 const updater = new UpdateService()
 
 let tray: Tray | null = null
+
+// 渲染进程崩溃/无响应兜底：先解除隐私屏遮挡（含点亮屏幕），再恢复界面。
+// 遮挡窗常置顶且点击穿透，渲染层若死掉，被控端将失去一切退出通道——
+// 主进程在这里保证“桌面永远不会被遮挡锁死”。
+const rendererGuards = {
+  onRendererLost: () => {
+    privacy.hide()
+    refreshTray()
+  },
+}
+
+/** 注册隐私屏全局快捷键；被其他程序占用时延后重试，最多 5 次。 */
+function registerPrivacyShortcut(accelerator: string): void {
+  let attempts = 0
+  const tryRegister = (): void => {
+    attempts += 1
+    if (globalShortcut.isRegistered(accelerator) || globalShortcut.register(accelerator, () => privacy.toggle())) return
+    if (attempts < 5) setTimeout(tryRegister, 2_000)
+  }
+  tryRegister()
+}
 
 /** 唤起主窗口：已最小化时先恢复，再显示并聚焦。 */
 function showWindow(): void {
@@ -108,9 +129,10 @@ if (gotMainInstanceLock) {
       refreshTray()
       privacy.refresh()
     })
-    createMainWindow()
-    // 全局快捷键：任意界面下 Ctrl+Alt+P 切换隐私屏
-    globalShortcut.register('CommandOrControl+Alt+P', () => privacy.toggle())
+    createMainWindow(rendererGuards)
+    // 全局快捷键：任意界面下 Ctrl+Alt+P 切换隐私屏。
+    // 注册可能被其他程序占用而失败——失败时重试若干次，保证被控端始终有手动退出口。
+    registerPrivacyShortcut('CommandOrControl+Alt+P')
     // 开机自启动时静默驻留后台，用户从托盘唤起。
     if (process.argv.includes('--background')) getMainWindow()?.hide()
 
@@ -123,6 +145,7 @@ if (gotMainInstanceLock) {
   })
 
   app.on('before-quit', () => {
+    markAppQuitting()
     injector.dispose()
     globalShortcut.unregisterAll()
     privacy.hide()

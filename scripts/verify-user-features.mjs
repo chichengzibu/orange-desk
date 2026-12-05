@@ -63,6 +63,34 @@ check(
   read('packages/desktop/src/renderer/stores/session.ts').includes('cancelInviteTimeout'),
 )
 
+// ---- 渲染进程崩溃兜底：桌面绝不被隐私屏锁死 ----
+const windowSource = read('packages/desktop/src/main/window.ts')
+const mainIndexSource = read('packages/desktop/src/main/index.ts')
+check(
+  '渲染进程崩溃/无响应兜底：先解除遮挡再恢复界面',
+  windowSource.includes("render-process-gone") &&
+    windowSource.includes("unresponsive") &&
+    windowSource.includes('onRendererLost'),
+)
+check(
+  '兜底动作接入隐私屏解除（privacy.hide）',
+  mainIndexSource.includes('onRendererLost') && mainIndexSource.includes('privacy.hide()'),
+)
+check(
+  '主窗口关闭前同步解除隐私屏（后台常驻不残留遮挡）',
+  /ipcMain\.on\(IpcChannel\.WindowClose, \(\) => \{\s*privacy\.hide\(\)/.test(
+    read('packages/desktop/src/main/ipc.ts'),
+  ),
+)
+check(
+  '隐私屏快捷键注册失败自动重试（始终保留手动退出口）',
+  mainIndexSource.includes('registerPrivacyShortcut'),
+)
+check(
+  '遮挡页显示快捷键提示（本机用户知道如何退出）',
+  read('packages/desktop/src/main/services/privacy-cover.ts').includes("msg('privacy.hint')"),
+)
+
 // ---- 已记住设备 ----
 check('信任设备协议已定义', existsSync(join(root, 'packages/shared/src/domain/trusted-device.ts')))
 check('信任设备存储已实现', existsSync(join(root, 'packages/desktop/src/main/services/trusted-device-store.ts')))

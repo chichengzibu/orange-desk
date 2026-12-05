@@ -301,7 +301,12 @@ export function registerIpcHandlers({
     if (window.isMaximized()) window.unmaximize()
     else window.maximize()
   })
-  ipcMain.on(IpcChannel.WindowClose, () => getMainWindow()?.close())
+  // 主窗口关闭是后台常驻语义（窗口销毁、进程与信令继续）：此刻会话 UI 已不存在，
+  // 隐私屏遮挡必须同步解除，否则残留在桌面上成为用户退不出去的“虚拟屏”。
+  ipcMain.on(IpcChannel.WindowClose, () => {
+    privacy.hide()
+    getMainWindow()?.close()
+  })
   // 最小化到托盘：关闭窗口后程序继续在后台运行，可随时从托盘唤起。
   ipcMain.on(IpcChannel.WindowHideToTray, () => getMainWindow()?.hide())
 

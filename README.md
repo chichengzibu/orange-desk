@@ -175,7 +175,7 @@ npm run package:linux   # release/OrangeDesk-<版本>-linux-x64.{AppImage,deb}
 
 ```bash
 npm run typecheck   # 三个包 strict 模式类型检查
-npm run verify      # 全量构建 + 364 项自动化检查
+npm run verify      # 全量构建 + 369 项自动化检查
 ```
 
 `npm run verify` 覆盖：信令集成(24)、编解码(5)、屏幕捕获(13)、文件收发与落盘回执(12)、中继会话与背压·加密帧·音频·帧差(35)、加密(16)、断点与手动续传(19)、输入桥接(24)、接入与无人值守(28)、自适应画质(29)、已记住设备(13)、用户需求对齐能力(67)、WSS/TLS(6)、隐私屏与打包(47)。

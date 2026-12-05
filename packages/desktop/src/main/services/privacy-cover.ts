@@ -204,11 +204,14 @@ export class PrivacyCoverService {
 
   private pageHtml(scaleFactor: number, image: string): string {
     const size = Math.max(16, Math.round(20 * scaleFactor))
-    // 状态文本由主进程注入并转义，渲染层无法借此注入 HTML
-    const safe = this.statusText
+    // 状态文本由主进程注入并转义，渲染层无法借此注入 HTML；
+    // 托盘/快捷键直接开启时没有会话上下文，回退主进程默认状态文案。
+    const safe = (this.statusText || msg('privacy.status'))
       .replace(/&/g, '&amp;')
       .replace(/</g, '&lt;')
       .replace(/>/g, '&gt;')
+    // 遮挡页明确提示快捷键：即便其余界面不可见，用户在本机始终知道如何退出遮挡
+    const hint = msg('privacy.hint')
     const background = image
       ? `background-image: url(${image}); background-size: cover; background-position: center;`
       : 'background: radial-gradient(1200px 800px at 20% 10%, #1c2733 0%, #101418 55%, #0b0e12 100%);'
@@ -227,6 +230,7 @@ export class PrivacyCoverService {
     font-variant-numeric: tabular-nums; text-shadow: 0 2px 12px rgba(0,0,0,.4); }
   .date { font-size: ${size * 1.2}px; opacity: .75; margin-top: ${size / 2}px; letter-spacing: .15em; }
   .status { font-size: ${size * 0.9}px; opacity: .55; margin-top: ${size * 1.5}px; }
+  .hint { font-size: ${size * 0.8}px; opacity: .45; margin-top: ${size * 0.8}px; }
   .mark { position: fixed; left: 24px; bottom: 18px; font-size: ${size * 0.7}px; opacity: .35; }
 </style>
 </head>
@@ -234,6 +238,7 @@ export class PrivacyCoverService {
   <div class="clock" id="c">--:--</div>
   <div class="date" id="d"></div>
   <div class="status">${safe}</div>
+  <div class="hint">${hint}</div>
   <div class="mark">🍊 Orange Desk</div>
 <script>
 (function tick() {
