@@ -62,11 +62,14 @@ export class PrivacyCoverService {
       covers.push({ window: this.createCover(display.bounds, display.scaleFactor, image), displayId })
     }
     const wdaOk = process.platform === 'win32' ? this.excludeFromCapture(covers) : false
-    if (process.platform === 'win32' && !wdaOk && captured) {
+    if (process.platform === 'win32' && !wdaOk) {
       // 回读校验失败：共享屏上的遮挡会直接进入远端画面，只遮其余显示器。
-      for (const cover of covers.filter((item) => item.displayId === captured)) {
+      // captured 缺省时按主显示器兜底——宁可本机少遮一块屏，也绝不让遮挡页进入远端画面。
+      const protectedId = captured || String(screen.getPrimaryDisplay().id)
+      for (const cover of covers.filter((item) => item.displayId === protectedId)) {
         if (!cover.window.isDestroyed()) cover.window.close()
       }
+      console.warn('[orangedesk] 隐私屏捕获排除校验失败，已跳过共享屏遮挡以避免遮挡页进入远端画面')
     }
     this.windows = covers.filter((cover) => !cover.window.isDestroyed())
     for (const cover of this.windows) cover.window.showInactive()

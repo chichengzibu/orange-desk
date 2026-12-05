@@ -58,6 +58,10 @@ check(
   read('packages/desktop/src/renderer/stores/session.ts').includes("signaling.on('error'") &&
     read('packages/desktop/src/renderer/stores/session.ts').includes("role.value === 'controller' && state.value === 'inviting'"),
 )
+check(
+  '邀请超时走 cancel 收尾且不再补发 session-end（防「会话不存在」覆盖提示）',
+  read('packages/desktop/src/renderer/stores/session.ts').includes('cancelInviteTimeout'),
+)
 
 // ---- 已记住设备 ----
 check('信任设备协议已定义', existsSync(join(root, 'packages/shared/src/domain/trusted-device.ts')))

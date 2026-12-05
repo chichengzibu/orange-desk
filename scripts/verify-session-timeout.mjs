@@ -141,6 +141,15 @@ try {
   check('B 弹出确认框但不点允许', bIncoming?.session.hasIncoming === true)
 
   const timedOut = await poll(A, (s) => s.session.state === 'idle' && Boolean(s.session.error), 40_000, 1_000)
+  if (!timedOut || timedOut.session.state !== 'idle' || !(timedOut.session.error ?? '').includes('未响应')) {
+    const trace = []
+    for (let i = 0; i < 12; i++) {
+      const snap = await readState(A)
+      trace.push(`${i * 3}s:${snap.session.state}:${snap.session.error ?? '-'}`)
+      await sleep(3_000)
+    }
+    console.log('  [诊断]', JSON.stringify(timedOut?.session), '|', trace.join(' | '))
+  }
   const timedOutOk = timedOut?.session.state === 'idle' && (timedOut?.session.error ?? '').includes('未响应')
   check('A 在 30s 后超时复位并提示未响应（不再卡 inviting）', timedOutOk)
 

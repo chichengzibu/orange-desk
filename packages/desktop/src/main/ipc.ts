@@ -273,7 +273,10 @@ export function registerIpcHandlers({
         displays.find((item) => String(item.id) === source.display_id) ?? displays[index]
       return {
         id: source.id,
-        ...(source.display_id ? { displayId: source.display_id } : {}),
+        // 统一以 Electron display id 作显示器标识：Windows 的 desktopCapturer
+        // display_id 是 "\\.\DISPLAY1" 风格，与 screen.getAllDisplays() 的数字 id
+        // 不是同一套值；不统一会导致隐私屏「共享屏不加遮挡」的匹配永远失败。
+        displayId: display ? String(display.id) : source.display_id || undefined,
         name: source.name,
         thumbnail: source.thumbnail.isEmpty()
           ? undefined

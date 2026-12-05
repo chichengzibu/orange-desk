@@ -42,7 +42,14 @@ check('会话页可手动切换隐私屏', read('packages/desktop/src/renderer/v
 // ---- 隐私屏 V2：WDA 回读校验 + UU 式双模式 + 自定义屏保图片 ----
 check('WDA 设置后回读校验（静默失败不再露出遮挡）', cover.includes('GetWindowDisplayAffinity') && cover.includes('WDA-OK'))
 check('遮挡窗先隐藏创建、校验后才显示', cover.includes('show: false') && cover.includes('showInactive()'))
-check('WDA 校验失败只遮未共享屏', /!wdaOk\s*&&\s*captured/.test(cover))
+check('WDA 校验失败只遮未共享屏', /&&\s*!wdaOk\s*\)/.test(cover) && cover.includes('protectedId'))
+check('WDA 失败且无共享屏参数时按主显示器保护', cover.includes('captured || String(screen.getPrimaryDisplay().id)'))
+// displayId 必须统一为 Electron display id：Windows desktopCapturer 的 display_id
+// （\.\DISPLAY1 风格）与 screen.getAllDisplays() 的数字 id 不同源，混用会让
+// 「共享屏不加遮挡」的降级匹配永远失败，遮挡页直接进入远端画面。
+check('捕获源 displayId 统一为 Electron display id', ipcHandlers.includes('String(display.id)'))
+check('捕获源不再直出 desktopCapturer display_id', !/displayId: source\.display_id \?/.test(ipcHandlers))
+check('隐私屏捕获排除失败输出诊断日志', cover.includes('捕获排除校验失败'))
 check('关闭显示屏模式（SC_MONITORPOWER）', cover.includes('0x0112') && cover.includes('0xF170') && cover.includes('SendMessageW'))
 check('隐私屏退出时点亮屏幕', cover.includes('PWR-DONE') && /hide\s*\(/.test(cover))
 check('防窥双模式贯通 IPC（mode 透传）', ipcSource.includes("PrivacyScreenOff: 'privacy:screen-off'") && ipcHandlers.includes("'screenoff'"))

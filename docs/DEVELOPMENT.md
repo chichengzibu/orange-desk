@@ -20,7 +20,7 @@
 | `npm run start:signaling` | 以构建产物启动信令服务 |
 | `npm run package:win` / `package:mac` / `package:linux` | electron-builder 生成 NSIS / DMG / AppImage+deb 安装包 |
 | `npm run clean` | 清理构建产物 |
-| `npm run verify` | 全量构建 + 359 项自动化检查（见下） |
+| `npm run verify` | 全量构建 + 364 项自动化检查（见下） |
 | `npm run verify:joint` | 连接**真实信令服务进程**，双端角色走完整链路并对照验证清单 |
 | `npm run verify:gui` | 自动拉起两个 Electron 实例，经 CDP 驱动真实界面完成连接 |
 | `npm run verify:timeout` | 独立信令 + 双 Electron 实例：验证邀请无应答 30s 超时自解锁、超时后重试正常建立（9 项） |
@@ -41,9 +41,9 @@
 | `verify-access.mjs` | 28 | 接入令牌、设备组隔离、双层限流、会话 id 唯一性、HMAC 证明与 `AccessGuard` 锁定/防重放 |
 | `verify-adaptive.mjs` | 29 | 画质档位（含 4K144 超清档）、压力折算、非对称滞回、配置变更与中继收敛 |
 | `verify-trusted-device.mjs` | 13 | 已记住设备：密钥交换、持久化、验真、重放与篡改拒绝 |
-| `verify-user-features.mjs` | 72 | 手绘橘子图标、自启动、托盘常驻与单实例锁、会话建立超时兜底（邀请无应答/被控端卡 connecting 自解锁）、手柄映射与键位预设、多屏负坐标、低延迟参数、自动更新（electron-updater + GitHub Releases、设置页打开即同步状态）、无感知剪贴板同步、拖拽即传文件、4K144 超清档与硬件编码优先协商 |
+| `verify-user-features.mjs` | 73 | 手绘橘子图标、自启动、托盘常驻与单实例锁、会话建立超时兜底（邀请无应答走 cancel 收尾、被控端卡 connecting 自解锁、超时后不补发 session-end 防错误文案覆盖）、手柄映射与键位预设、多屏负坐标、低延迟参数、自动更新（electron-updater + GitHub Releases、设置页打开即同步状态）、无感知剪贴板同步、拖拽即传文件、4K144 超清档与硬件编码优先协商 |
 | `verify-wss.mjs` | 6 | TLS 证书加载、wss 握手与注册往返、TLS 端口拒绝明文、明文模式对照 |
-| `verify-privacy-package.mjs` | 47 | 隐私屏 IPC/遮挡窗/WDA 回读校验/捕获排除/鼠标穿透/后台节流/快捷键/自动开关/防窥双模式/自定义屏保图片/全屏沉浸/国内 STUN，electron-builder 目标与图标资产 |
+| `verify-privacy-package.mjs` | 51 | 隐私屏 IPC/遮挡窗/WDA 回读校验/校验失败按主显示器兜底不加遮挡/捕获源 displayId 统一为 Electron 数字 id/鼠标穿透/后台节流/快捷键/自动开关/防窥双模式/自定义屏保图片/全屏沉浸/国内 STUN，electron-builder 目标与图标资产 |
 | `verify-wol-turn.mjs` | 16 | 远程开机：魔术包结构、MAC 归一化、定向广播、离线 MAC 记忆、wol-request→wol-notify 转发、wol-status→wol-result 回执、在线/未登记/跨组拒绝；TURN REST：HMAC 凭据签发与校验、令牌 401、超长 400、no-store、未启用 503、username 过期判定 |
 
 信令服务环境变量：
@@ -91,7 +91,7 @@
 | --- | --- | --- |
 | 1 | `npm run typecheck` 无错误 | 三包 strict 模式 exit 0 |
 | 2 | `npm run build` 全部成功 | 主进程 / 预加载 / 渲染层产物齐全 |
-| 3 | `npm run verify` 359 项全部通过 | 15 个脚本，0 失败 |
+| 3 | `npm run verify` 364 项全部通过 | 15 个脚本，0 失败 |
 | 4 | 信令服务健康检查通过 | `/healthz` 返回 `{status:"ok",devices:0,sessions:0}` |
 | 5 | 两台客户端可互相发现 | 真机两端设备列表互含对方，信令状态均为 connected |
 | 6 | 配对码错误时连接被拒绝 | 真机：被控端弹窗 → 点允许 → 拒绝；服务会话数 0，控制端提示「配对码不正确」 |
@@ -121,7 +121,7 @@
 | 31 | 远端音频链路 | 捕获开关/默认开/环回失败回退/144fps 上限共 13 项捕获断言；控制端 recvonly 协商与音量同步 UI |
 | 32 | 相对鼠标与高刷档位 | 输入桥接 relmove 命令与 C# 分支断言；15/30/120/144 p2pFps 档位与 LEVEL_ULTRA 50000kbps |
 | 33 | 信令 WSS/TLS | verify-wss 6 项：TLS 健康检查、wss 握手注册、明文拒绝、明文模式对照（自签测试证书） |
-| 34 | 隐私屏与安装包 | verify-privacy-package 47 项断言（含遮挡窗鼠标点击穿透、主窗口 backgroundThrottling: false、WDA 回读校验、防窥双模式、全屏沉浸、国内 STUN）；`package:win` 实际产出 80.5MB NSIS 安装包，win-unpacked 冒烟启动 4 进程正常 |
+| 34 | 隐私屏与安装包 | verify-privacy-package 51 项断言（含遮挡窗鼠标点击穿透、主窗口 backgroundThrottling: false、WDA 回读校验与失败时共享屏不加遮挡、捕获源 displayId 统一、防窥双模式、全屏沉浸、国内 STUN）；`package:win` 实际产出 80.5MB NSIS 安装包，win-unpacked 冒烟启动 4 进程正常 |
 | 35 | 中英双语界面 | 渲染层/主进程双 i18n 词典（`en.ts` 以 `Record<MessageKey,string>` 编译期防漏键），设置页语言切换即时生效并同步托盘与隐私屏；GUI 联调固定 zh-CN 断言通过 |
 | 36 | 自动更新 | electron-updater + GitHub Releases（`publish.provider: github`）；UpdateService 状态机、托盘检查/安装菜单、设置页更新卡片，共 8 项断言；开发模式明确禁用 |
 | 37 | 多显示器真机枚举 | `verify:display` 7 项：逐源稳定标识、缩略图、物理边界、真实轨道分辨率一致（当前真机单屏，多屏差异项 SKIP 待现场复跑） |

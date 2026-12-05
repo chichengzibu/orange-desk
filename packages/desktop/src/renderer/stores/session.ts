@@ -1041,11 +1041,7 @@ export const useSessionStore = defineStore('session', () => {
     inviteTimer = window.setTimeout(() => {
       inviteTimer = null
       if (state.value !== 'inviting' || role.value !== 'controller') return
-      // 尚未被接受：发 session-cancel 关闭被控端确认弹窗，再结束本地会话状态。
-      if (sessionId.value && signaling.isConnected) {
-        signaling.send('session-cancel', { sessionId: sessionId.value })
-      }
-      fail(t('store.inviteTimeout'))
+      cancelInviteTimeout()
     }, INVITE_RESPONSE_TIMEOUT)
     return true
   }
@@ -1123,6 +1119,19 @@ export const useSessionStore = defineStore('session', () => {
     if (!request) return
     signaling.send('session-reject', { sessionId: request.sessionId, reason: 'reject-user' })
     incoming.value = null
+  }
+
+  /**
+   * 邀请超时（对方未响应）专用收尾：发 session-cancel 关闭被控端确认弹窗。
+   * 服务端处理 cancel 时即结束该会话，不能再补发 session-end——
+   * 否则服务端按「会话不存在」回错，会把「对方未响应」的提示覆盖掉。
+   */
+  function cancelInviteTimeout(): void {
+    error.value = t('store.inviteTimeout')
+    if (sessionId.value && signaling.isConnected) {
+      signaling.send('session-cancel', { sessionId: sessionId.value })
+    }
+    resetWithError()
   }
 
   function sendInput(event: InputEvent): void {
