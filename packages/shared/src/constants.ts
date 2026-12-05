@@ -27,6 +27,20 @@ export type ConnectionPreference = 'auto' | 'direct' | 'relay'
 /** P2P 建连超时（毫秒），超时后自动降级到中继。 */
 export const P2P_CONNECT_TIMEOUT = 8_000
 
+/**
+ * 邀请等待超时（毫秒）：控制端发出 session-invite 后，若被控端在此时限内既不
+ * 接受也不拒绝（页面卡住、对端信令半开、对方已在别的会话但状态漂移等），
+ * 控制端主动结束本次邀请并复位，避免永久停在 inviting 而堆积无应答会话。
+ */
+export const INVITE_RESPONSE_TIMEOUT = 30_000
+
+/**
+ * 被控端建连超时（毫秒）：接受邀请后若迟迟收不到 offer / 建不起通道
+ * （控制端掉线、WebRTC 卡死等），被控端主动结束会话释放屏幕捕获，
+ * 避免永久停在 connecting 而拒绝后续所有连接。
+ */
+export const HOST_CONNECT_TIMEOUT = 30_000
+
 /** 中继模式下自动尝试升级为直连的间隔（毫秒）。 */
 export const P2P_UPGRADE_INTERVAL = 20_000
 

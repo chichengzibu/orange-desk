@@ -43,6 +43,21 @@ check(
   read('packages/desktop/src/main/index.ts').includes('requestSingleInstanceLock') &&
     read('packages/desktop/src/main/index.ts').includes("app.on('second-instance'"),
 )
+check(
+  '会话建立超时兜底：控制端邀请无应答自解锁',
+  read('packages/desktop/src/renderer/stores/session.ts').includes('INVITE_RESPONSE_TIMEOUT') &&
+    read('packages/shared/src/constants.ts').includes('INVITE_RESPONSE_TIMEOUT'),
+)
+check(
+  '会话建立超时兜底：被控端 connecting 超时释放捕获',
+  read('packages/desktop/src/renderer/stores/session.ts').includes('HOST_CONNECT_TIMEOUT') &&
+    read('packages/shared/src/constants.ts').includes('HOST_CONNECT_TIMEOUT'),
+)
+check(
+  '服务端拒绝错误即时复位（不再卡在 inviting/connecting）',
+  read('packages/desktop/src/renderer/stores/session.ts').includes("signaling.on('error'") &&
+    read('packages/desktop/src/renderer/stores/session.ts').includes("role.value === 'controller' && state.value === 'inviting'"),
+)
 
 // ---- 已记住设备 ----
 check('信任设备协议已定义', existsSync(join(root, 'packages/shared/src/domain/trusted-device.ts')))

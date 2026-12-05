@@ -1,6 +1,6 @@
 {
   "name": "orange-desk",
-  "version": "0.3.2",
+  "version": "0.3.3",
   "private": true,
   "description": "Orange Desk - 开源、安全、跨平台的远程桌面",
   "license": "MIT",
@@ -24,7 +24,8 @@
     "verify:joint": "node scripts/verify-joint.mjs",
     "verify:gui": "node scripts/verify-gui-joint.mjs",
     "clean": "node scripts/clean.mjs",
-    "verify:display": "node scripts/verify-multidisplay.mjs"
+    "verify:display": "node scripts/verify-multidisplay.mjs",
+    "verify:timeout": "node scripts/verify-session-timeout.mjs"
   },
   "devDependencies": {
     "@types/node": "^22.10.2",

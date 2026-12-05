@@ -353,6 +353,8 @@ export const zhCN = {
   'store.captureFailed': '无法开始屏幕共享',
   'store.transferFailed': '文件传输失败',
   'store.rejectBusy': '对方正在其他会话中',
+  'store.inviteTimeout': '对方未响应连接邀请，已结束本次连接',
+  'store.hostConnectTimeout': '对方未能完成连接，会话已自动结束',
   'store.rejectPairingMismatch': '配对码不正确',
   'store.rejectUser': '用户拒绝',
 } as const

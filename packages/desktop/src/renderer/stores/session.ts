@@ -12,6 +12,8 @@ import {
   generateId,
   isAccessSecret,
   isPairingCode,
+  HOST_CONNECT_TIMEOUT,
+  INVITE_RESPONSE_TIMEOUT,
   P2P_CONNECT_TIMEOUT,
   P2P_UPGRADE_INTERVAL,
   P2P_UPGRADE_TIMEOUT,
@@ -118,8 +120,22 @@ export const useSessionStore = defineStore('session', () => {
   let upgradeTimer: number | null = null
   let upgradeAbortTimer: number | null = null
   let qualityTimer: number | null = null
+  /** 控制端等待被控端应答邀请的超时定时器（被控端不应答时自我解锁）。 */
+  let inviteTimer: number | null = null
+  /** 被控端接受邀请后等待通道建立的超时定时器（控制端消失时释放捕获并复位）。 */
+  let hostConnectTimer: number | null = null
 
   // ---------- 定时器与资源 ----------
+
+  function clearInviteTimer(): void {
+    if (inviteTimer !== null) window.clearTimeout(inviteTimer)
+    inviteTimer = null
+  }
+
+  function clearHostConnectTimer(): void {
+    if (hostConnectTimer !== null) window.clearTimeout(hostConnectTimer)
+    hostConnectTimer = null
+  }
 
   function clearFallbackTimer(): void {
     if (fallbackTimer !== null) window.clearTimeout(fallbackTimer)
@@ -190,6 +206,8 @@ export const useSessionStore = defineStore('session', () => {
   }
 
   function clearResources(): void {
+    clearInviteTimer()
+    clearHostConnectTimer()
     clearFallbackTimer()
     clearUpgradeAbortTimer()
     stopUpgradeTimer()
@@ -492,6 +510,8 @@ export const useSessionStore = defineStore('session', () => {
     if (relay?.isActive || !sessionId.value || !remoteId.value) return
     clearFallbackTimer()
     clearUpgradeAbortTimer()
+    clearInviteTimer()
+    clearHostConnectTimer()
 
     // 保留已收分片，切换后自动续传。
     fileTransfers.detach(true)
@@ -595,6 +615,8 @@ export const useSessionStore = defineStore('session', () => {
         peerState.value = next
         if (next === 'connected') {
           clearFallbackTimer()
+          clearInviteTimer()
+          clearHostConnectTimer()
           state.value = 'connected'
           startQualitySampling()
           startClipboardSync()
@@ -821,6 +843,7 @@ export const useSessionStore = defineStore('session', () => {
 
     signaling.on('session-accept', async (message) => {
       if (role.value !== 'controller' || state.value !== 'inviting') return
+      clearInviteTimer()
       state.value = 'connecting'
       await ensureCrypto()
       await prefetchTurnGrant()
@@ -928,6 +951,10 @@ export const useSessionStore = defineStore('session', () => {
 
     signaling.on('error', (message) => {
       error.value = message.payload.message
+      // 服务端对邀请/应答的直接拒绝（目标离线、限流、会话不存在等）：
+      // 立即复位，避免控制端卡在 inviting、被控端卡在 connecting 拒绝后续连接。
+      if (role.value === 'controller' && state.value === 'inviting') resetWithError()
+      else if (role.value === 'host' && state.value === 'connecting') fail(message.payload.message)
     })
   }
 
@@ -1008,6 +1035,18 @@ export const useSessionStore = defineStore('session', () => {
       ...(accessProof ? { accessProof } : {}),
       capabilities: deviceStore.local.capabilities,
     })
+    // 被控端页面卡住或信令半开时会既不 accept 也不 reject；
+    // 超时后主动结束并复位，避免控制端永久停在 inviting。
+    clearInviteTimer()
+    inviteTimer = window.setTimeout(() => {
+      inviteTimer = null
+      if (state.value !== 'inviting' || role.value !== 'controller') return
+      // 尚未被接受：发 session-cancel 关闭被控端确认弹窗，再结束本地会话状态。
+      if (sessionId.value && signaling.isConnected) {
+        signaling.send('session-cancel', { sessionId: sessionId.value })
+      }
+      fail(t('store.inviteTimeout'))
+    }, INVITE_RESPONSE_TIMEOUT)
     return true
   }
 
@@ -1065,6 +1104,14 @@ export const useSessionStore = defineStore('session', () => {
       }
       signaling.send('session-accept', { sessionId: request.sessionId })
       await ensureCrypto()
+      // 控制端在 offer 前消失或 WebRTC 建不起来时，被控端不能永久停在
+      // connecting（会拒绝之后所有连接）；超时后释放捕获并复位。
+      clearHostConnectTimer()
+      hostConnectTimer = window.setTimeout(() => {
+        hostConnectTimer = null
+        if (state.value !== 'connecting' || role.value !== 'host') return
+        fail(t('store.hostConnectTimeout'))
+      }, HOST_CONNECT_TIMEOUT)
     } catch (caught) {
       incoming.value = null
       fail(caught instanceof Error ? caught.message : t('store.captureFailed'))

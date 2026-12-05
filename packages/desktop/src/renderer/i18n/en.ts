@@ -358,6 +358,8 @@ export const en: Record<MessageKey, string> = {
   'store.captureFailed': 'Unable to start screen sharing',
   'store.transferFailed': 'File transfer failed',
   'store.rejectBusy': 'The peer is busy in another session',
+  'store.inviteTimeout': 'The peer did not respond to the invite — connection ended',
+  'store.hostConnectTimeout': 'The peer could not complete the connection — session ended',
   'store.rejectPairingMismatch': 'Incorrect pairing code',
   'store.rejectUser': 'Rejected by user',
 }
