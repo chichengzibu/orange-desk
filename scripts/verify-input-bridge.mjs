@@ -64,7 +64,12 @@ check(
 const script = buildPowerShellScript()
 check('脚本包含 SendInput 与键位 P/Invoke', script.includes('SendInput') && script.includes('SetCursorPos') && script.includes('VkKeyScanW'))
 check('脚本启用 Per-Monitor V2 DPI 感知', script.includes('SetProcessDpiAwarenessContext') && script.includes('new IntPtr(-4)'))
-check('脚本由 C# 常驻读取 JSON 命令', script.includes('Console.WriteLine("READY")') && script.includes('Console.ReadLine()') && script.includes('JavaScriptSerializer'))
+check('脚本由 C# 常驻读取 JSON 命令', script.includes('Report("READY")') && script.includes('Console.ReadLine()') && script.includes('JavaScriptSerializer'))
+check('脚本支持输入桌面跟随与 SAS 命令', script.includes('"sync-desktop"') && script.includes('SendSAS'))
+// 修饰键按状态增减：按住 Ctrl 点第二个键时不得被第一个键的 keyup 提前抬起。
+check('修饰键按 pressedModifiers 状态增减', script.includes('pressedModifiers') && script.includes('IsModifier'))
+check('桌面跟随失败后立即重试（不吃节流）', script.includes('lastSyncFailed'))
+check('注入跑在专用工作线程并挂住主进程', script.includes('new System.Threading.Thread(Loop)') && script.includes('worker.Join()'))
 check('脚本覆盖鼠标、键盘与文本命令', ['move', 'down', 'keydown', 'text'].every((kind) => script.includes(`"${kind}"`)))
 check('脚本包含相对位移分支（不带 ABSOLUTE 标志）', script.includes('"relmove"') && script.includes('Mouse(MOVE, 0, Int(command, "dx"), Int(command, "dy"))'))
 check('脚本避免 PowerShell switch 解析器问题', !script.includes('switch ($cmd.t)') && !script.includes('ConvertFrom-Json'))

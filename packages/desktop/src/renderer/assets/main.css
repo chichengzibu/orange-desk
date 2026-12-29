@@ -1,23 +1,32 @@
 :root {
-  --bg: #f6f7f9;
+  /* 设计令牌（轮 67 统一视觉基准）：冷灰底、白卡片，品牌橙只用于主操作、选中与焦点态。 */
+  --bg: #f5f6f8;
   --surface: #ffffff;
-  --surface-soft: #fafbfc;
-  --border: #e5e7eb;
-  --border-strong: #d5d8dd;
-  --text: #1f2329;
-  --text-muted: #6b7280;
-  --primary: #ff7a1a;
-  --primary-hover: #ee6a0c;
-  --primary-soft: #fff3e8;
+  --surface-soft: #f8f9fb;
+  --border: #e7e9ee;
+  --border-strong: #d6dae1;
+  --text: #1a1d23;
+  --text-muted: #697080;
+  --primary: #f97316;
+  --primary-hover: #ea680c;
+  --primary-active: #c2410c;
+  --primary-soft: #fff4ea;
   --success: #16a34a;
+  --warning: #d97706;
   --danger: #dc2626;
-  --shadow: 0 1px 3px rgba(16, 24, 40, 0.06), 0 8px 24px rgba(16, 24, 40, 0.04);
+  --ring: rgba(249, 115, 22, 0.18);
+  --shadow-sm: 0 1px 2px rgba(16, 24, 40, 0.05);
+  --shadow: 0 1px 2px rgba(16, 24, 40, 0.04), 0 4px 14px rgba(16, 24, 40, 0.06);
+  --shadow-lg: 0 4px 10px rgba(16, 24, 40, 0.08), 0 16px 40px rgba(16, 24, 40, 0.16);
+  --radius-sm: 8px;
   --radius: 12px;
+  --radius-lg: 16px;
   font-family: 'Segoe UI', 'Microsoft YaHei', 'PingFang SC', sans-serif;
   color: var(--text);
   background: var(--bg);
   font-synthesis: none;
   text-rendering: optimizeLegibility;
+  -webkit-font-smoothing: antialiased;
 }
 
 * {
@@ -35,10 +44,12 @@ body,
 body {
   overflow: hidden;
   font-size: 14px;
+  line-height: 1.5;
 }
 
 button,
-input {
+input,
+select {
   font: inherit;
 }
 
@@ -48,12 +59,42 @@ button {
 
 button:disabled {
   cursor: not-allowed;
-  opacity: 0.55;
+  opacity: 0.5;
 }
 
 a {
   color: inherit;
   text-decoration: none;
+}
+
+::selection {
+  background: #fdd9b5;
+}
+
+:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 2px;
+}
+
+/* 细滚动条：半透明胶囊样式，避免系统默认粗滚动条破坏简洁感。 */
+::-webkit-scrollbar {
+  width: 10px;
+  height: 10px;
+}
+
+::-webkit-scrollbar-thumb {
+  border: 3px solid transparent;
+  border-radius: 8px;
+  background: rgba(16, 24, 40, 0.16);
+  background-clip: content-box;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background-color: rgba(16, 24, 40, 0.3);
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
 }
 
 .app-shell {
@@ -81,7 +122,7 @@ body.session-fullscreen .app-main {
 .page {
   width: min(100%, 1060px);
   margin: 0 auto;
-  padding: 28px 32px 40px;
+  padding: 28px 32px 44px;
 }
 
 .page-title {
@@ -101,7 +142,7 @@ body.session-fullscreen .app-main {
   background: var(--surface);
   border: 1px solid var(--border);
   border-radius: var(--radius);
-  box-shadow: var(--shadow);
+  box-shadow: var(--shadow-sm);
 }
 
 .btn {
@@ -109,36 +150,65 @@ body.session-fullscreen .app-main {
   align-items: center;
   justify-content: center;
   gap: 6px;
-  min-height: 36px;
+  min-height: 34px;
   padding: 0 14px;
   border: 1px solid var(--border-strong);
-  border-radius: 8px;
+  border-radius: var(--radius-sm);
   background: var(--surface);
   color: var(--text);
-  transition: background 0.15s, border-color 0.15s;
+  font-weight: 500;
+  white-space: nowrap;
+  transition: background 0.15s, border-color 0.15s, color 0.15s, box-shadow 0.15s;
 }
 
 .btn:hover:not(:disabled) {
   background: var(--surface-soft);
-  border-color: var(--text-muted);
+  border-color: #c3c9d3;
+}
+
+.btn:active:not(:disabled) {
+  background: #f1f3f6;
 }
 
 .btn-primary {
   border-color: var(--primary);
   background: var(--primary);
   color: #fff;
-  font-weight: 600;
+  box-shadow: 0 1px 2px rgba(249, 115, 22, 0.3);
 }
 
 .btn-primary:hover:not(:disabled) {
-  background: var(--primary-hover);
   border-color: var(--primary-hover);
+  background: var(--primary-hover);
+  box-shadow: 0 2px 8px rgba(249, 115, 22, 0.32);
+}
+
+.btn-primary:active:not(:disabled) {
+  border-color: var(--primary-active);
+  background: var(--primary-active);
 }
 
 .btn-danger {
-  border-color: #fecaca;
-  background: #fef2f2;
+  border-color: #fecdcd;
+  background: var(--surface);
   color: var(--danger);
+}
+
+.btn-danger:hover:not(:disabled) {
+  border-color: #fda4a4;
+  background: #fef2f2;
+}
+
+.btn-ghost {
+  border-color: transparent;
+  background: transparent;
+  color: var(--text-muted);
+}
+
+.btn-ghost:hover:not(:disabled) {
+  border-color: transparent;
+  background: rgba(16, 24, 40, 0.05);
+  color: var(--text);
 }
 
 .btn-sm {
@@ -149,18 +219,27 @@ body.session-fullscreen .app-main {
 
 .input {
   width: 100%;
-  min-height: 38px;
+  min-height: 36px;
   padding: 0 12px;
   border: 1px solid var(--border-strong);
-  border-radius: 8px;
+  border-radius: var(--radius-sm);
   background: var(--surface);
   color: var(--text);
   outline: none;
+  transition: border-color 0.15s, box-shadow 0.15s;
+}
+
+.input::placeholder {
+  color: #9aa1ad;
+}
+
+.input:hover:not(:focus) {
+  border-color: #c3c9d3;
 }
 
 .input:focus {
   border-color: var(--primary);
-  box-shadow: 0 0 0 3px var(--primary-soft);
+  box-shadow: 0 0 0 3px var(--ring);
 }
 
 .label {

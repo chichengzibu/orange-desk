@@ -11,6 +11,7 @@ import {
 } from '@orange-desk/shared'
 import { msg } from '../locale.js'
 import { collectWakeMac } from './wol-sender.js'
+import { deriveSessionCapabilities, type ConsoleSessionService } from './console-session.js'
 
 interface IdentityFile {
   id: string
@@ -27,6 +28,17 @@ export interface IdentityEnvironment {
   arch: string
   /** 无人值守访问是否已启用，用于向其他设备上报能力位。 */
   isUnattendedEnabled?: () => boolean
+  /**
+   * 控制台会话实测（仅 Windows 注入）：用于上报 service / secureDesktop 能力位。
+   * 不提供时这两个能力位不出现在设备信息里（老行为）。
+   */
+  consoleSession?: ConsoleSessionService
+  /**
+   * 系统服务是否在线（服务化第一阶段）：true 时 service 能力位上报 true，
+   * 表示本机装了常驻服务、登录后代理会被自动拉起并保活；
+   * 返回 null（未安装/不可达/平台不支持）按保守值 false 上报。
+   */
+  serviceOnline?: () => Promise<boolean | null>
 }
 
 function toPlatform(value: string): Platform {
@@ -107,6 +119,22 @@ export class DeviceIdentity {
   async getLocalDevice(): Promise<LocalDevice> {
     await this.refreshWakeMac()
     const identity = await this.load()
+    // 能力位按实测上报：控制台会话探测失败时取保守值，不影响其余字段。
+    let serviceOnline: boolean | null = null
+    if (this.env.serviceOnline) {
+      try {
+        serviceOnline = await this.env.serviceOnline()
+      } catch {
+        serviceOnline = null
+      }
+    }
+    const sessionCapabilities =
+      this.env.consoleSession || serviceOnline !== null
+        ? deriveSessionCapabilities(
+            this.env.consoleSession ? await this.env.consoleSession.probe() : null,
+            serviceOnline,
+          )
+        : null
     const device: DeviceInfo = {
       id: identity.id,
       name: identity.name,
@@ -120,6 +148,7 @@ export class DeviceIdentity {
         fileTransfer: true,
         clipboard: true,
         unattended: this.env.isUnattendedEnabled?.() ?? false,
+        ...(sessionCapabilities ?? {}),
       },
       ...(identity.wolMac ? { wolMac: identity.wolMac } : {}),
     }

@@ -113,6 +113,16 @@ export function createMainWindow(guards: RendererGuardOptions = {}): BrowserWind
     window.webContents.once('responsive', () => clearTimeout(timer))
   })
 
+  // 点 × 视为「最小化到托盘」而非销毁窗口：信令连接与心跳都在渲染进程里，
+  // 销毁窗口会让被控设备立刻掉线（要到托盘唤起重建窗口后才重新上线），
+  // 与「关窗不退出、后台可被连接」的设计意图相悖。
+  // 退出应用走托盘菜单「退出」：before-quit 先置位 appQuitting，放行真实关闭。
+  window.on('close', (event) => {
+    if (appQuitting) return
+    event.preventDefault()
+    window.hide()
+  })
+
   window.on('closed', () => {
     mainWindow = null
   })

@@ -7,9 +7,19 @@ import {
   type AppLocaleSetting,
   type ClipboardSignature,
   type ClipboardSnapshot,
+  type FsChunkResult,
+  type FsListResult,
+  type FsStatResult,
+  type FsWalkResult,
   type InputEvent,
+  type InputDesktopStatus,
+  type AuditEvent,
+  type AuditEventKind,
   type SavedFileResult,
   type LocalDevice,
+  type PowerExecuteResult,
+  type RemotePowerAction,
+  type ServiceStatusInfo,
   type TrustedDeviceSummary,
   type UpdateState,
 } from '@orange-desk/shared'
@@ -54,6 +64,12 @@ export interface OrangeDeskApi {
   input: {
     getInfo(): Promise<InputDriverInfo>
     inject(event: InputEvent): void
+    /** 当前输入桌面状态：能否触达锁屏/登录界面/UAC，SAS 是否可用。 */
+    desktopStatus(): Promise<InputDesktopStatus>
+    /** 请求重新跟随系统输入桌面（锁屏切换、会话建立后调用）。 */
+    refreshDesktop(): Promise<InputDesktopStatus>
+    /** 发送 Ctrl+Alt+Del（登录界面/锁屏/无密码入口）。 */
+    sendSas(): Promise<{ ok: boolean; error?: string }>
   }
   app: {
     getInfo(): Promise<AppInfo>
@@ -67,7 +83,9 @@ export interface OrangeDeskApi {
     signature(): Promise<ClipboardSignature>
   }
   file: {
-    save(filename: string, base64: string): Promise<SavedFileResult>
+    /** 落盘收到的文件；dir 为被控端指定目录（远程文件管理上传），省略写默认下载目录。 */
+    /** relPath 为文件夹下载的相对路径：在保存目录下还原子目录结构。 */
+    save(filename: string, base64: string, dir?: string, relPath?: string): Promise<SavedFileResult>
   }
   access: {
     getStatus(): Promise<AccessStatus>
@@ -90,6 +108,13 @@ export interface OrangeDeskApi {
   /** 远程开机（WOL）：主进程在局域网内代发魔术包。 */
   wol: {
     send(mac: string): Promise<{ ok: boolean; via: string[] }>
+  }
+  /** 会话与安全事件审计日志：本机 userData 追加保存，设置页可查看与清空。 */
+  audit: {
+    list(limit?: number): Promise<AuditEvent[]>
+    clear(): Promise<void>
+    /** 上报会话与发送类事件；其余类型由主进程内部记录，这里传入会被忽略。 */
+    record(kind: AuditEventKind, subject: string, detail?: string): void
   }
   window: {
     minimize(): void
@@ -128,7 +153,25 @@ export interface OrangeDeskApi {
     get(): Promise<UpdateState>
     check(): Promise<UpdateState>
     install(): Promise<void>
+    /** 设置自定义更新源（http/https 目录）；空串恢复默认 GitHub Releases。 */
+    setFeed(url: string): Promise<{ ok: boolean; url: string }>
     onEvent(listener: (state: UpdateState) => void): () => void
+  }
+  /** Windows 系统服务（可选组件）：登录后自动拉起代理、保活与 SAS 代发。 */
+  service: {
+    status(): Promise<ServiceStatusInfo>
+  }
+  /** 被控端远程文件管理（第一阶段，只读）：目录列表与文件分片读取。 */
+  remoteFs: {
+    list(path: string): Promise<FsListResult>
+    readChunk(path: string, offset: number, length: number): Promise<FsChunkResult>
+    stat(path: string): Promise<FsStatResult>
+    /** 遍历目录供文件夹下载：返回相对路径、绝对路径与大小。 */
+    walk(path: string): Promise<FsWalkResult>
+  }
+  /** 远程电源（对标 UU 关机/重启/锁定）：主进程校验动作并在本机执行。 */
+  power: {
+    execute(action: RemotePowerAction): Promise<PowerExecuteResult>
   }
 }
 
@@ -141,6 +184,9 @@ const api: OrangeDeskApi = {
   input: {
     getInfo: () => ipcRenderer.invoke(IpcChannel.InputAvailable),
     inject: (event) => ipcRenderer.send(IpcChannel.InputInject, event),
+    desktopStatus: () => ipcRenderer.invoke(IpcChannel.InputDesktopGet),
+    refreshDesktop: () => ipcRenderer.invoke(IpcChannel.InputDesktopRefresh),
+    sendSas: () => ipcRenderer.invoke(IpcChannel.InputSendSas),
   },
   app: {
     getInfo: () => ipcRenderer.invoke(IpcChannel.AppGetInfo),
@@ -154,7 +200,13 @@ const api: OrangeDeskApi = {
     signature: () => ipcRenderer.invoke(IpcChannel.ClipboardSignature),
   },
   file: {
-    save: (filename, base64) => ipcRenderer.invoke(IpcChannel.FileSave, { filename, base64 }),
+    save: (filename, base64, dir, relPath) =>
+      ipcRenderer.invoke(IpcChannel.FileSave, {
+        filename,
+        base64,
+        ...(dir ? { dir } : {}),
+        ...(relPath ? { relPath } : {}),
+      }),
   },
   access: {
     getStatus: () => ipcRenderer.invoke(IpcChannel.AccessGetStatus),
@@ -178,6 +230,12 @@ const api: OrangeDeskApi = {
   },
   wol: {
     send: (mac) => ipcRenderer.invoke(IpcChannel.WolSend, { mac }),
+  },
+  audit: {
+    list: (limit) => ipcRenderer.invoke(IpcChannel.AuditList, limit),
+    clear: () => ipcRenderer.invoke(IpcChannel.AuditClear),
+    record: (kind, subject, detail) =>
+      ipcRenderer.send(IpcChannel.AuditRecord, { kind, subject, ...(detail ? { detail } : {}) }),
   },
   window: {
     minimize: () => ipcRenderer.send(IpcChannel.WindowMinimize),
@@ -209,11 +267,24 @@ const api: OrangeDeskApi = {
     get: () => ipcRenderer.invoke(IpcChannel.UpdateGet),
     check: () => ipcRenderer.invoke(IpcChannel.UpdateCheck),
     install: () => ipcRenderer.invoke(IpcChannel.UpdateInstall),
+    setFeed: (url) => ipcRenderer.invoke(IpcChannel.UpdateSetFeed, url),
     onEvent: (listener) => {
       const handler = (_event: Electron.IpcRendererEvent, state: UpdateState) => listener(state)
       ipcRenderer.on(IpcChannel.UpdateEvent, handler)
       return () => ipcRenderer.removeListener(IpcChannel.UpdateEvent, handler)
     },
+  },
+  service: {
+    status: () => ipcRenderer.invoke(IpcChannel.ServiceStatus),
+  },
+  remoteFs: {
+    list: (path) => ipcRenderer.invoke(IpcChannel.FsList, path),
+    readChunk: (path, offset, length) => ipcRenderer.invoke(IpcChannel.FsReadChunk, { path, offset, length }),
+    stat: (path) => ipcRenderer.invoke(IpcChannel.FsStat, path),
+    walk: (path) => ipcRenderer.invoke(IpcChannel.FsWalk, path),
+  },
+  power: {
+    execute: (action) => ipcRenderer.invoke(IpcChannel.PowerExecute, action),
   },
 }
 

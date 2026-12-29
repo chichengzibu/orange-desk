@@ -1,0 +1,13 @@
+# frp 客户端：在跑信令服务的 Windows 电脑上运行。
+# 用法：复制为 frpc.toml，改 serverAddr/token 后运行 `frpc -c frpc.toml`。
+# 异地设备把信令地址填为 ws://<frps 公网地址>:7480，网页控制端为 http://<frps 公网地址>:7480/
+serverAddr = "203.0.113.10"
+serverPort = 7000
+auth.token = "change-me-to-a-long-random-secret"
+
+[[proxies]]
+name = "orangedesk-signaling"
+type = "tcp"
+localIP = "127.0.0.1"
+localPort = 7480
+remotePort = 7480

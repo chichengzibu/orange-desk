@@ -34,9 +34,21 @@ export class SessionCrypto {
   private readyResolvers: Array<() => void> = []
   /** 保护 initialize 的并发调用：收到对端公钥时的补偿初始化可能与正常流程同时进入。 */
   private initializePromise: Promise<string> | null = null
+  /** 环境不支持 WebCrypto 时禁用加密（如 HTTP 非安全上下文访问网页控制端）。 */
+  private disabled = false
+
+  /** 禁用会话加密：之后所有数据走明文兜底，且不再等待密钥协商。 */
+  disable(): void {
+    this.disabled = true
+  }
+
+  get isDisabled(): boolean {
+    return this.disabled
+  }
 
   /** 生成本机密钥对，返回可安全公开的公钥（base64 SPKI）。 */
   async initialize(): Promise<string> {
+    if (this.disabled) throw new Error('当前环境不支持端到端加密')
     if (this.publicKeyBase64) return this.publicKeyBase64
     if (this.initializePromise) return this.initializePromise
 
@@ -109,6 +121,8 @@ export class SessionCrypto {
 
   /** 等待密钥协商完成；超时返回 false，由调用方决定是否降级。 */
   waitReady(timeout: number): Promise<boolean> {
+    // 禁用模式不存在协商成功的可能：立即返回，避免上层每条消息白等满超时。
+    if (this.disabled) return Promise.resolve(false)
     if (this.sharedKey) return Promise.resolve(true)
     return new Promise((resolve) => {
       let timer = 0

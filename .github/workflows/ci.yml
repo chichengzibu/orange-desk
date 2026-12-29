@@ -1,0 +1,28 @@
+name: ci
+
+# 全量构建 + 类型检查 + 自动化验证链（与 npm run verify 相同，Windows 真机链路：
+# 输入桥、系统服务、信令、WSS 等均为真实进程测试）。
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  verify:
+    runs-on: windows-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run build
+      - run: npm run typecheck
+      - run: npm run verify
+      # 双端信令联调：脚本会自动拉起仓库内临时信令进程，无需外部服务。
+      - run: npm run verify:joint
+      # 网页控制端端到端：真实信令 + Electron 加载页面 + 假被控端解密闭环。
+      - run: npm run verify:web

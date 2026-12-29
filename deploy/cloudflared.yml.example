@@ -1,0 +1,14 @@
+# Cloudflare Tunnel：在跑信令服务的 Windows 电脑上运行（无需公网 IP）。
+# 用法：
+#   1) cloudflared tunnel login
+#   2) cloudflared tunnel create orangedesk
+#   3) 复制为 ~/.cloudflared/config.yml，改 tunnel 标识与域名后
+#      cloudflared tunnel run orangedesk
+# 隧道提供 https 域名，网页控制端走安全上下文，端到端加密可用。
+# 异地设备信令地址填 wss://<域名>，网页控制端 https://<域名>/
+tunnel: 00000000-0000-0000-0000-000000000000
+credentials-file: C:\Users\<user>\.cloudflared\<tunnel-id>.json
+ingress:
+  - hostname: desk.example.com
+    service: http://localhost:7480
+  - service: http_status:404

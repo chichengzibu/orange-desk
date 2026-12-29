@@ -55,20 +55,23 @@ onMounted(async () => {
   display: flex;
   flex-direction: column;
   align-items: center;
-  padding: 44px 24px;
+  padding: 48px 24px 40px;
   margin-bottom: 16px;
   text-align: center;
+  /* 顶部品牌橙淡渐变收尾到白色，突出品牌区又不喧宾夺主。 */
+  background: linear-gradient(180deg, #fff7ef 0%, var(--surface) 62%);
 }
 
 .logo {
-  width: 64px;
-  height: 64px;
+  width: 68px;
+  height: 68px;
   margin-bottom: 16px;
 }
 
 .hero h1 {
   margin: 0;
   font-size: 26px;
+  letter-spacing: -0.01em;
 }
 
 .hero p {
@@ -78,11 +81,12 @@ onMounted(async () => {
 
 .version {
   padding: 4px 10px;
-  border-radius: 6px;
+  border-radius: 999px;
   background: var(--primary-soft);
   color: var(--primary-hover);
   font-family: Consolas, monospace;
   font-size: 12px;
+  font-weight: 600;
 }
 
 .section {
@@ -123,5 +127,10 @@ dd {
   background: transparent;
   color: var(--primary-hover);
   text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.link:hover {
+  color: var(--primary-active);
 }
 </style>

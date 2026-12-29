@@ -26,9 +26,9 @@
 4. 双方各自生成 ECDH P-256 密钥对，通过 `session-key` 交换公钥（服务端只转发），派生 AES-256-GCM 会话密钥与 6 位 SAS 校验码。
 5. 按连接策略建连（默认直连优先）：控制端创建 `RTCPeerConnection` 与数据通道，offer 中同时预留 `recvonly` 的视频与音频 m-line（见「单向媒体协商」），发送 `signal-offer`；被控端加入屏幕轨道与系统音频轨道（音频不可用时只加屏幕）并回复 `signal-answer`；双方交换 `signal-ice`。
 6. P2P 建立后，画面通过媒体轨道单向传输；键鼠、文件分片、剪贴板与续传控制消息统一由 `SecureChannel` 加密后经同一数据通道双向传输。
-7. 若 8 秒内未建立 P2P 或协商失败，控制端发送 `relay-start` 进入中继模式：被控端定时编码 JPEG 帧，经 `relay-frame` 转发；业务数据改走 `relay-data`。被动方通过 `activate()` 激活本地中继会话。
+7. 若 8 秒内未建立 P2P 或协商失败，控制端发送 `relay-start` 进入中继模式：被控端定时编码 JPEG 帧，经 `relay-frame` 转发；业务数据改走 `relay-data`。被动方通过 `activate()` 激活本地中继会话。登录前设备（service 能力位且 remoteControl=false）只有服务转发画面、无 P2P 端点，控制端识别后跳过直连等待直接中继。
 8. 中继期间控制端每 20 秒发起一次择优升级：`path-upgrade(prepare)` → 新建 P2P 会话并完成 ICE → `path-upgrade(ready)` → 双方同步释放中继、切换数据通道；失败则 `path-upgrade(abort)` 保持中继。
-9. 任一端发送 `session-end` 结束会话；断开时按策略保留传输缓存供续传。
+9. 任一端发送 `session-end` 结束会话；断开时按策略保留传输缓存供续传。对端连接异常断开时服务端终结会话并把 `session-end`（无用户主动断开原因）转发给对方，控制端用原凭据自动重邀恢复会话（最多 3 轮；用户主动断开标记 `user-ended`/`user-disconnect`，不触发重连；恢复邀请被明确拒绝/取消时立即中止并保留具体原因，邀请发出后限时未应答则放弃并发送 `session-cancel` 清理会话、关闭被控端弹窗）。
 
 ## 包职责
 
@@ -130,11 +130,23 @@ P2P 直连帧率目标由 `QualityTargets.p2pFps` 给出（流畅 15 / 均衡 30
 
 主进程 `InputInjector` 按优先级选择适配器：
 
-1. **Windows 内置**（默认，免编译）：`WindowsInputBridge` 启动常驻 PowerShell 进程，`Add-Type` 编译 C# 桥接器，通过 user32 `SendInput` 注入鼠标/键盘，并用 `VkKeyScanW` 处理文本；桥接进程显式启用 Per-Monitor V2 DPI 感知，保证高 DPI 下物理坐标与 Electron 页面坐标一致。TS 侧负责键名映射与 16 ms 鼠标节流。
+1. **Windows 内置**（默认，免编译）：`WindowsInputBridge` 启动常驻 PowerShell 进程，`Add-Type` 编译 C# 桥接器，通过 user32 `SendInput` 注入鼠标/键盘，并用 `VkKeyScanW` 处理文本；桥接进程显式启用 Per-Monitor V2 DPI 感知，保证高 DPI 下物理坐标与 Electron 页面坐标一致。TS 侧负责键名映射与 8 ms 鼠标节流（`ORANGE_INPUT_THROTTLE_MS` 可调）。
 2. **robotjs**（可选）：原生模块可用时优先使用，覆盖 macOS/Linux。
 3. **noop**：安全降级，只丢弃事件。
 
 应用退出时 `before-quit` 释放子进程。
+
+### 锁屏 / 安全桌面（对标 UU）
+
+锁屏、登录界面与 UAC 提权弹窗运行在与交互桌面隔离的安全桌面上，普通 `SendInput` 注入到不了那里。这条链路由三部分组成：
+
+- **控制台会话探测**（`ConsoleSessionService`）：启动时拉起一次性 PowerShell 进程，实测自身/控制台会话 id、窗口站、线程桌面与系统当前输入桌面（`OpenInputDesktop`）、锁定状态、SYSTEM/提权身份。输出按行解析 JSON，畸形输入归一化为保守默认值；结果缓存，供能力位推导与诊断。
+- **输入桌面跟随**（`WindowsInputBridge`）：注入跑在桥接进程的专用工作线程上（主线程持有控制台窗口会导致 `SetThreadDesktop` 失败），每条注入命令前自动跟随一次系统输入桌面（400 ms 节流），因此被控端即使已锁屏，远端注入仍落在 Winlogon 持有的输入桌面上。`sas` 命令经 `sas.dll!SendSAS` 发送 Ctrl+Alt+Del。
+- **能力位上报**：`DeviceIdentity.getLocalDevice()` 用探测结果推导 `service`（会话 0 服务常驻，或系统服务在线保活）与 `secureDesktop`（实测可打开输入桌面）两个能力位，经信令服务原样透传给控制端；探测失败按 false 保守上报，完全未探测（非 Windows 且无服务在线探测）不上报。
+
+控制端会话工具栏的「发送 Ctrl+Alt+Del」按钮经数据通道 `sas` 消息请求被控端执行；被控端设置页「锁屏 / 登录界面可控」卡片展示桌面跟随结果并可重新检测。会话建立时被控端主动重新跟随一次输入桌面，避免沿用建连前的桌面快照。
+
+注意：用户会话内的普通进程能触达锁屏与 UAC（`OpenInputDesktop` 在多数桌面权限下可成功），但「开机后无人登录也可控」需要 Windows 服务化（Session 0 + 用户会话代理）。服务化第一阶段（SYSTEM 服务 `OrangeDeskService` + 用户会话代理，登录后自动拉起与保活、SAS 服务代发）已落地，见 docs/SERVICE.md；服务在线时设备按实测上报 `service` 能力位（设备卡片显示「服务常驻」标签），登录前画面采集仍未实现。
 
 ### 剪贴板
 
@@ -151,6 +163,12 @@ P2P 直连帧率目标由 `QualityTargets.p2pFps` 给出（流畅 15 / 均衡 30
 ### TURN 临时凭据（TURN REST API）
 
 服务端 `GET /turn-credentials?deviceId=&token=`（与 `hello` 同一 `ORANGE_ACCESS_TOKEN` 校验）按 Google TURN REST 草案签发临时凭据：`username = <过期Unix秒>:<设备id>`、`credential = base64(HMAC-SHA1(ORANGE_TURN_SECRET, username))`，TTL 默认 12 小时（`ORANGE_TURN_TTL`），响应 `cache-control: no-store`。coturn 配 `--use-auth-secret --static-auth-secret=<同一密钥>` 即可在分配中继时自行校验，凭据到期自动失效，不再需要分发长期 TURN 密码。客户端渲染层 `services/turn-grants.ts` 缓存凭据（按 `username` 时间戳判过期、并发请求去重、信令地址/令牌变更时作废），在会话接受与邀请建立前预取（1.2 秒超时静默降级），`iceOptions()` 在用户未手动配置 TURN 时自动注入——用户只需填信令地址。手动配置的 TURN 优先于托管凭据；未启用 TURN 托管时接口返回 503，客户端回退纯 P2P/中继。
+
+### 连接审计日志
+
+无人值守访问的安全底线是「谁在什么时候连了这台机器、做了什么」可追溯。主进程 `AuditLog` 以 JSON Lines 追加写入 `userData/audit.jsonl`：单文件超 2 MB 滚动为 `.1` 备份，写入经 Promise 链串行化避免并发交错，读取跳过畸形行，写入失败静默降级（审计问题绝不影响会话与传输主流程）。
+
+记录点分两层：**主进程决策点**直接记录不可伪造的事件——无人值守校验裁决（`access-verify`，含锁定触发）、文件落盘（`file-received`）、远程开机代发（`wol-sent`）、已记住设备移除（`trusted-removed`）；**渲染层**只能经 `audit:record` IPC 上报白名单内的事件（`session-start` / `session-end` / `file-sent`），控制端与被控端各记本机视角。设置页「连接记录」展示最近 50 条并支持清空；日志只保存在本机，不上传。
 
 ### 安全边界
 
@@ -170,5 +188,6 @@ P2P 直连帧率目标由 `QualityTargets.p2pFps` 给出（流畅 15 / 均衡 30
 - **HDR 传输**：当前 Electron 34（Chromium 132）无法走通 HDR——屏幕采集侧（`desktopCapturer`/`getUserMedia`）只输出 SDR（系统 tone-mapping 后），WebRTC 侧颜色空间 RTP 头扩展虽已存在，但 HDR 编码与采集轨 HDR 开关在 W3C webrtc-extensions #253（2026-06「On the road to HDR」）仍在讨论，MediaCapabilities 甚至对 `webrtc` 类型拒绝 HDR 字段。要做 HDR 只能脱离 WebRTC 视频链路：原生插件走 Windows Graphics Capture 取 HDR/PQ 帧 → NVENC/AMF Main10 硬编 → 自建传输（Parsec/Moonlight 式私有栈），属于视频核心重写，列为远期。4K144 与 4:4:4 色度同理超出 WebRTC 默认 4:2:0 的范围，需要相同路线。
 - **媒体流应用层加密**：在 `RTCPeerConnection` 之上使用 Insertable Streams（当前媒体依赖 DTLS-SRTP）。
 - **原生驱动跨平台统一**：把 PowerShell 桥接模式扩展到 macOS（CGEvent）与 Linux（XTest）；隐私屏的捕获排除（WDA）同理可映射到 macOS `CGShieldingWindowLevel`。
+- **服务化（登录前可控）**：把被控端注册为 Windows 系统服务（LocalSystem、Session 0）实现开机即在线，并在用户会话内配常驻代理负责用户桌面的采集与注入；服务侧负责安全桌面（锁屏/登录界面/UAC）与进程拉起。第一阶段已落地：`OrangeDeskService`（`packages/desktop/service/OrangeDeskService.cs`，csc 编译）以命名管道 `orangedesk-svc` 提供 ping/sas/agent-status/start-agent/stop，登录后经 `WTSQueryUserToken`+`CreateProcessAsUser` 在用户桌面拉起代理并保活；主进程 `ServiceBridge` 探活与 SAS 代发（服务不可用时回退本地输入桥）；服务在线时 `DeviceIdentity` 上报 `service` 能力位，控制端设备卡片显示「服务常驻」标签。安装/卸载为管理员脚本，详见 docs/SERVICE.md。剩余：服务侧安全桌面帧转发（登录前看画面/控制）。
 - **分发自动化**：`electron-builder` 已配置三平台产物（Windows NSIS / macOS dmg / Linux AppImage+deb），自动更新已接入 electron-updater + GitHub Releases（上传需 `GH_TOKEN` 环境变量）；后续可接入代码签名消除 SmartScreen 警告。
 - **TURN 托管**（已实现）：信令服务内置 TURN REST API（`GET /turn-credentials?deviceId=&token=`），按 Google TURN REST 草案用 HMAC-SHA1 签发 `过期秒:设备id` / 临时密码，coturn 配 `--use-auth-secret` + 同一 `ORANGE_TURN_SECRET` 即可校验；客户端在会话建立前自动领取并缓存（12 小时、并发去重、1.2 秒超时静默降级），只需填信令地址。后续可扩展多区域 relay 池。

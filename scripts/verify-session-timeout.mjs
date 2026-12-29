@@ -99,8 +99,10 @@ async function poll(p, pred, timeout = 20_000, interval = 400) {
 }
 
 const instances = []
-const A = new CdpPage(9222, '控制端A')
-const B = new CdpPage(9223, '被控端B')
+// CDP 端口避开 9222/9223：后者可能被开发/验收中打开的桌面实例占用，
+// 一旦冲突本脚本的 CDP 操作会落到别的实例上（污染其 localStorage 与界面）。
+const A = new CdpPage(9322, '控制端A')
+const B = new CdpPage(9323, '被控端B')
 let pass = 0
 let fail = 0
 const check = (name, ok) => { console.log(`${ok ? '通过' : '失败'}  ${name}`); ok ? pass++ : fail++ }
@@ -115,7 +117,7 @@ try {
   }
   check('独立信令 7580 已启动', Boolean(health))
 
-  instances.push(await launchInstance('a', 9222), await launchInstance('b', 9223))
+  instances.push(await launchInstance('a', 9322), await launchInstance('b', 9323))
   await sleep(1_500)
   await A.attach()
   await B.attach()

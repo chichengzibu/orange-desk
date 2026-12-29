@@ -1,0 +1,37 @@
+name: release
+
+# 推送 v* 标签时构建三平台安装包并上传到对应 GitHub Release，
+# 客户端 electron-updater 据此检测更新。安装包未做代码签名，
+# 安装时会出现 SmartScreen/Gatekeeper 提示，属已知限制。
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    strategy:
+      matrix:
+        include:
+          - os: windows-latest
+            script: package:win
+          - os: macos-latest
+            script: package:mac
+          - os: ubuntu-latest
+            script: package:linux
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: Build and upload to GitHub Release
+        run: npm run ${{ matrix.script }}
+        env:
+          # electron-builder 用该令牌创建 Release 并上传产物。
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}

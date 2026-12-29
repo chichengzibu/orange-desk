@@ -1,0 +1,13 @@
+{
+  "name": "Orange Desk 网页控制端",
+  "short_name": "Orange Desk",
+  "description": "手机或电脑浏览器即可远程控制 Orange Desk 设备",
+  "start_url": "./index.html",
+  "display": "standalone",
+  "background_color": "#1c1917",
+  "theme_color": "#1c1917",
+  "icons": [
+    { "src": "./icon-192.png", "sizes": "192x192", "type": "image/png" },
+    { "src": "./icon-512.png", "sizes": "512x512", "type": "image/png" }
+  ]
+}

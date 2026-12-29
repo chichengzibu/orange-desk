@@ -1,4 +1,5 @@
 export * from './access.js'
+export * from './audit.js'
 export * from './connection.js'
 export * from './data-channel.js'
 export * from './device.js'

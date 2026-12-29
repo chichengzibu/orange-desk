@@ -24,11 +24,28 @@ export interface TransferSink {
   bufferedAmount(): number
 }
 
-export type FileSaver = (filename: string, base64: string) => Promise<SavedFileResult>
+/** 可发送的字节源：本地 File 或被控端磁盘文件（经主进程分块读取）。 */
+export interface SendSource {
+  size: number
+  /** 读取 [start, end) 区间字节。 */
+  read(start: number, end: number): Promise<Uint8Array>
+}
 
-async function saveThroughMainProcess(filename: string, base64: string): Promise<SavedFileResult> {
+export type FileSaver = (
+  filename: string,
+  base64: string,
+  dir?: string,
+  relPath?: string,
+) => Promise<SavedFileResult>
+
+async function saveThroughMainProcess(
+  filename: string,
+  base64: string,
+  dir?: string,
+  relPath?: string,
+): Promise<SavedFileResult> {
   if (!window.orangedesk?.file?.save) throw new Error('当前环境不支持文件落盘')
-  return window.orangedesk.file.save(filename, base64)
+  return window.orangedesk.file.save(filename, base64, dir, relPath)
 }
 
 interface IncomingTransfer {
@@ -38,13 +55,50 @@ interface IncomingTransfer {
 }
 
 interface OutgoingTransfer {
-  file: File
+  source: SendSource
   meta: FileTransferMeta
+}
+
+/** 两次采样之间的实时速度（kbps）；间隔过短或字节倒退时返回 0。 */
+export function speedKbpsBetween(
+  prev: { at: number; bytes: number },
+  next: { at: number; bytes: number },
+): number {
+  const elapsed = (next.at - prev.at) / 1000
+  if (elapsed <= 0) return 0
+  const delta = next.bytes - prev.bytes
+  if (delta <= 0) return 0
+  return Math.round((delta * 8) / elapsed / 1000)
 }
 
 /** 基于 WebRTC 数据通道（或中继通道）的分片文件传输，支持断点续传。 */
 export class FileTransferService {
   constructor(private readonly saveFile: FileSaver = saveThroughMainProcess) {}
+
+  /** 速度采样窗口：每个传输记录保存上一次采样的时间与累计字节。 */
+  private readonly speedSamples = new Map<string, { at: number; bytes: number }>()
+
+  /** 进度更新时刷新传输记录的实时速度；采样间隔不足 0.5 秒时保持上一次值。 */
+  private updateSpeed(id: string, transferred: number): void {
+    const record = this.records.get(id)
+    if (!record) return
+    const now = Date.now()
+    const prev = this.speedSamples.get(id)
+    if (!prev) {
+      this.speedSamples.set(id, { at: now, bytes: transferred })
+      return
+    }
+    if ((now - prev.at) / 1000 < 0.5) return
+    record.speedKbps = speedKbpsBetween(prev, { at: now, bytes: transferred })
+    this.speedSamples.set(id, { at: now, bytes: transferred })
+  }
+
+  /** 传输结束/暂停/取消时清除速度采样与显示。 */
+  private clearSpeed(id: string): void {
+    this.speedSamples.delete(id)
+    const record = this.records.get(id)
+    if (record) record.speedKbps = undefined
+  }
 
   private readonly records = new Map<string, TransferRecord>()
   private readonly incoming = new Map<string, IncomingTransfer>()
@@ -178,6 +232,7 @@ export class FileTransferService {
     record.status = 'paused'
     record.resumable = true
     record.resumeCount = (record.resumeCount ?? 0) + 1
+    this.clearSpeed(id)
     this.notify()
   }
 
@@ -198,32 +253,57 @@ export class FileTransferService {
     }
     record.status = 'cancelled'
     record.resumable = false
+    this.clearSpeed(id)
     this.notify()
   }
 
-  /** 发送文件；分片发送并在缓冲过高时等待。 */
-  async sendFile(file: File): Promise<void> {
+  /** 发送文件；分片发送并在缓冲过高时等待。targetDir 供远程文件管理指定被控端目录。 */
+  async sendFile(file: File, options?: { targetDir?: string }): Promise<void> {
+    await this.sendFromSource(
+      {
+        size: file.size,
+        read: async (start, end) => new Uint8Array(await file.slice(start, end).arrayBuffer()),
+      },
+      file.name,
+      file.type || 'application/octet-stream',
+      options?.targetDir,
+    )
+  }
+
+  /**
+   * 从自定义字节源发送：被控端用它把本机磁盘文件发回控制端（下载），
+   * 与上传共用同一套分片、缓冲背压、续传与落盘回执流程。
+   */
+  async sendFromSource(
+    source: SendSource,
+    name: string,
+    mime = 'application/octet-stream',
+    targetDir?: string,
+    relPath?: string,
+  ): Promise<void> {
     if (!this.sink?.isReady()) throw new Error('数据通道尚未就绪，无法传输文件')
-    if (file.size > MAX_FILE_SIZE) throw new Error('单个文件不能超过 200 MB')
+    if (source.size > MAX_FILE_SIZE) throw new Error('单个文件不能超过 200 MB')
 
     const id = generateId()
-    const totalChunks = chunkCount(file.size, FILE_CHUNK_SIZE)
+    const totalChunks = chunkCount(source.size, FILE_CHUNK_SIZE)
     const meta: FileTransferMeta = {
       id,
-      name: file.name,
-      size: file.size,
-      mime: file.type || 'application/octet-stream',
+      name,
+      size: source.size,
+      mime,
       chunkSize: FILE_CHUNK_SIZE,
       totalChunks,
       createdAt: Date.now(),
+      ...(targetDir ? { targetDir } : {}),
+      ...(relPath ? { relPath } : {}),
     }
     const generation = this.generation
 
-    this.outgoing.set(id, { file, meta })
+    this.outgoing.set(id, { source, meta })
     this.records.set(id, {
       id,
-      name: file.name,
-      size: file.size,
+      name,
+      size: source.size,
       transferred: 0,
       direction: 'send',
       status: 'sending',
@@ -253,8 +333,7 @@ export class FileTransferService {
       }
 
       const start = index * FILE_CHUNK_SIZE
-      const slice = file.slice(start, Math.min(start + FILE_CHUNK_SIZE, file.size))
-      const bytes = new Uint8Array(await slice.arrayBuffer())
+      const bytes = await source.read(start, Math.min(start + FILE_CHUNK_SIZE, source.size))
       const sent = this.sink?.send({
         kind: 'file-chunk',
         chunk: { id, index, data: bytesToBase64(bytes) },
@@ -263,7 +342,8 @@ export class FileTransferService {
 
       const record = this.records.get(id)
       if (record) {
-        record.transferred = Math.min(file.size, (index + 1) * FILE_CHUNK_SIZE)
+        record.transferred = Math.min(source.size, (index + 1) * FILE_CHUNK_SIZE)
+        this.updateSpeed(id, record.transferred)
         this.notify()
       }
     }
@@ -273,6 +353,7 @@ export class FileTransferService {
       if (record) {
         record.status = 'failed'
         record.error = '文件结束确认发送失败'
+        this.clearSpeed(id)
       }
       this.notify()
     }
@@ -339,6 +420,7 @@ export class FileTransferService {
         transfer.meta.size,
         transfer.received * transfer.meta.chunkSize,
       )
+      this.updateSpeed(id, record.transferred)
       this.notify()
     }
   }
@@ -355,7 +437,12 @@ export class FileTransferService {
         }
         const parts = transfer.chunks.map((chunk) => base64ToBytes(chunk as string))
         const blob = new Blob(parts, { type: transfer.meta.mime })
-        const saved = await this.saveFile(transfer.meta.name, bytesToBase64(new Uint8Array(await blob.arrayBuffer())))
+        const saved = await this.saveFile(
+          transfer.meta.name,
+          bytesToBase64(new Uint8Array(await blob.arrayBuffer())),
+          transfer.meta.targetDir,
+          transfer.meta.relPath,
+        )
         record.status = 'completed'
         record.transferred = transfer.meta.size
         record.savedPath = saved.path
@@ -368,6 +455,7 @@ export class FileTransferService {
       record.status = this.cancelled.has(id) ? 'cancelled' : 'failed'
       record.error = reason ?? '对端取消了传输'
     }
+    this.clearSpeed(id)
 
     this.incoming.delete(id)
     this.cancelled.delete(id)
@@ -385,6 +473,7 @@ export class FileTransferService {
     const record = this.records.get(id)
     if (!record || record.direction !== 'send') return
     record.status = ok ? 'completed' : 'failed'
+    this.clearSpeed(id)
     record.transferred = ok ? record.size : record.transferred
     if (ok && sha256) record.sha256 = sha256
     if (!ok) record.error = reason ?? '对端未能保存文件'
@@ -462,8 +551,7 @@ export class FileTransferService {
           return
         }
         const start = index * FILE_CHUNK_SIZE
-        const slice = item.file.slice(start, Math.min(start + FILE_CHUNK_SIZE, item.file.size))
-        const bytes = new Uint8Array(await slice.arrayBuffer())
+        const bytes = await item.source.read(start, Math.min(start + FILE_CHUNK_SIZE, item.source.size))
         const sent = this.sink?.send({
           kind: 'file-chunk',
           chunk: { id: state.id, index, data: bytesToBase64(bytes) },
@@ -471,7 +559,7 @@ export class FileTransferService {
         if (!sent) throw new Error('续传分片发送失败')
         sentCount += 1
         record.transferred = Math.min(
-          item.file.size,
+          item.source.size,
           (alreadyReceived + sentCount) * FILE_CHUNK_SIZE,
         )
         this.notify()

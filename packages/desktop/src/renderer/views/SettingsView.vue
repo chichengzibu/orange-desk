@@ -1,16 +1,97 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import { ACCESS_MIN_SECRET_LENGTH, isAccessSecret, type AccessStatus, type UpdateState } from '@orange-desk/shared'
+import {
+  ACCESS_MIN_SECRET_LENGTH,
+  isAccessSecret,
+  type AccessStatus,
+  type AuditEvent,
+  type AuditEventKind,
+  type InputDesktopStatus,
+  type ServiceStatusInfo,
+  type UpdateState,
+} from '@orange-desk/shared'
 import type { DesktopSource } from '../../preload/index'
 import { DEFAULT_GAMEPAD_MAPPING, type GamepadAction } from '@/services/gamepad-bridge'
 import { GAME_PRESETS, applyGamePreset } from '@/services/game-presets'
-import { languageSetting, setLanguageSetting, t } from '@/i18n'
+import { languageSetting, setLanguageSetting, t, type MessageKey } from '@/i18n'
 import { useDeviceStore } from '@/stores/device'
 import { useSettingsStore } from '@/stores/settings'
 
 const api = window.orangedesk
 const deviceStore = useDeviceStore()
 const settings = useSettingsStore()
+
+/** 锁屏/登录界面/UAC 可控状态：由主进程输入桥实测回报。 */
+const desktopStatus = ref<InputDesktopStatus | null>(null)
+const desktopStatusBusy = ref(false)
+
+/** Windows 系统服务（可选组件）状态：未安装不影响任何本地功能。 */
+const serviceStatus = ref<ServiceStatusInfo | null>(null)
+const serviceChecked = ref(false)
+
+const serviceStatusText = computed(() => {
+  if (!serviceChecked.value) return t('settings.svcChecking')
+  const info = serviceStatus.value
+  if (!info || !info.installed) return t('settings.svcNotInstalled')
+  return t('settings.svcInstalled', { version: info.version ?? '' })
+})
+
+/** 连接记录：主进程审计日志的最近事件。 */
+const auditEvents = ref<AuditEvent[]>([])
+const auditBusy = ref(false)
+
+const auditKindKeys: Record<AuditEventKind, MessageKey> = {
+  'session-start': 'audit.sessionStart',
+  'session-end': 'audit.sessionEnd',
+  'access-verify': 'audit.accessVerify',
+  'file-received': 'audit.fileReceived',
+  'file-sent': 'audit.fileSent',
+  'wol-sent': 'audit.wolSent',
+  'trusted-removed': 'audit.trustedRemoved',
+  'remote-power': 'audit.remotePower',
+}
+
+function auditKindLabel(kind: AuditEventKind): string {
+  return t(auditKindKeys[kind])
+}
+
+function formatAuditTime(ts: number): string {
+  return new Date(ts).toLocaleString()
+}
+
+async function refreshAudit(): Promise<void> {
+  auditBusy.value = true
+  try {
+    auditEvents.value = await api.audit.list(50)
+  } finally {
+    auditBusy.value = false
+  }
+}
+
+async function clearAudit(): Promise<void> {
+  await api.audit.clear()
+  auditEvents.value = []
+}
+
+const secureDesktopText = computed(() => {
+  const status = desktopStatus.value
+  if (!status) return t('settings.sdUnknown')
+  if (status.canReachInputDesktop && status.sasAvailable !== false) return t('settings.sdReady')
+  if (status.canReachInputDesktop) return t('settings.sdReachNoSas')
+  return status.desktopError ? t('settings.sdUnreachableReason', { reason: status.desktopError }) : t('settings.sdUnreachable')
+})
+
+async function refreshDesktopStatus(): Promise<void> {
+  desktopStatusBusy.value = true
+  try {
+    // 先请求重新跟随输入桌面，稍候再读回报（桥的状态经标准输出异步回传）。
+    await api.input.refreshDesktop()
+    await new Promise((resolve) => window.setTimeout(resolve, 800))
+    desktopStatus.value = await api.input.desktopStatus()
+  } finally {
+    desktopStatusBusy.value = false
+  }
+}
 
 const deviceName = ref(deviceStore.local?.name ?? '')
 const serverUrl = ref(settings.signalingUrl)
@@ -180,6 +261,10 @@ onMounted(async () => {
   }
   accessStatus.value = await api.access.getStatus()
   autoLaunchEnabled.value = await api.autoLaunch.get()
+  desktopStatus.value = await api.input.desktopStatus()
+  serviceStatus.value = await api.service.status()
+  serviceChecked.value = true
+  void refreshAudit()
 })
 
 async function changeAutoLaunch(event: Event): Promise<void> {
@@ -293,6 +378,21 @@ async function installUpdate(): Promise<void> {
   await api.update?.install()
 }
 
+/** 自定义更新源：国内镜像/私有服务器目录；保存后下次检查更新生效。 */
+const updateFeed = ref('')
+const updateFeedMessage = ref('')
+async function saveUpdateFeed(): Promise<void> {
+  const result = await api.update?.setFeed(updateFeed.value)
+  if (!result) return
+  if (!result.ok) {
+    updateFeed.value = result.url
+    updateFeedMessage.value = t('settings.updateFeedInvalid')
+    return
+  }
+  updateFeed.value = result.url
+  updateFeedMessage.value = t('settings.updateFeedSaved')
+}
+
 onMounted(() => {
   if (api.update) {
     // 先取主进程当前状态：安装版打开设置页即显示版本号与可用状态，不必等一次手动检查。
@@ -300,6 +400,7 @@ onMounted(() => {
       .get()
       .then((state) => {
         updateState.value = state
+        updateFeed.value = state.feedUrl ?? ''
       })
       .catch(() => undefined)
     unsubscribeUpdate = api.update.onEvent((state) => {
@@ -426,6 +527,48 @@ onBeforeUnmount(() => {
           <p class="hint">{{ t('settings.privacyImageHint') }}</p>
         </template>
       </template>
+      <label class="switch-row">
+        <input v-model="settings.lockAfterSession" type="checkbox" />
+        <span>{{ t('settings.lockAfterSession') }}</span>
+      </label>
+      <p class="hint">{{ t('settings.lockAfterSessionHint') }}</p>
+    </section>
+
+    <section class="card section">
+      <h2>{{ t('settings.sectionSecureDesktop') }}</h2>
+      <p class="hint">{{ t('settings.sdHint') }}</p>
+      <p class="access-state">
+        {{ t('settings.sdStatusLabel') }}<strong>{{ secureDesktopText }}</strong>
+      </p>
+      <p v-if="desktopStatus?.desktop" class="hint">
+        {{ t('settings.sdDesktopLabel', { name: desktopStatus.desktop }) }}
+      </p>
+      <p class="access-state">
+        {{ t('settings.svcStatusLabel') }}<strong>{{ serviceStatusText }}</strong>
+      </p>
+      <button class="btn btn-sm" :disabled="desktopStatusBusy" @click="refreshDesktopStatus">
+        {{ desktopStatusBusy ? t('settings.sdChecking') : t('settings.sdRefresh') }}
+      </button>
+    </section>
+
+    <section class="card section">
+      <h2>{{ t('settings.sectionAudit') }}</h2>
+      <p class="hint">{{ t('settings.auditHint') }}</p>
+      <div class="row">
+        <button class="btn btn-sm" :disabled="auditBusy" @click="refreshAudit">
+          {{ auditBusy ? t('settings.auditLoading') : t('settings.auditRefresh') }}
+        </button>
+        <button class="btn btn-sm" @click="clearAudit">{{ t('settings.auditClear') }}</button>
+      </div>
+      <p v-if="!auditEvents.length" class="hint">{{ t('settings.auditEmpty') }}</p>
+      <ul v-else class="audit-list">
+        <li v-for="(event, index) in auditEvents" :key="index">
+          <span class="audit-time">{{ formatAuditTime(event.ts) }}</span>
+          <strong>{{ auditKindLabel(event.kind) }}</strong>
+          <span class="audit-subject">{{ event.subject }}</span>
+          <span v-if="event.detail" class="audit-detail">{{ event.detail }}</span>
+        </li>
+      </ul>
     </section>
 
     <section class="card section">
@@ -581,6 +724,18 @@ onBeforeUnmount(() => {
         </button>
       </div>
       <p class="hint">{{ updateText }}</p>
+      <label class="label" for="update-feed">{{ t('settings.updateFeedLabel') }}</label>
+      <div class="row">
+        <input
+          id="update-feed"
+          class="input mono"
+          v-model="updateFeed"
+          :placeholder="t('settings.updateFeedPlaceholder')"
+        />
+        <button class="btn btn-sm" @click="saveUpdateFeed">{{ t('settings.updateFeedSave') }}</button>
+      </div>
+      <p class="hint">{{ t('settings.updateFeedHint') }}</p>
+      <p v-if="updateFeedMessage" class="hint">{{ updateFeedMessage }}</p>
     </section>
   </div>
 </template>
@@ -618,12 +773,12 @@ onBeforeUnmount(() => {
 
 .section {
   margin-bottom: 16px;
-  padding: 22px 24px;
+  padding: 22px 26px;
 }
 
 .section h2 {
   margin: 0 0 20px;
-  font-size: 16px;
+  font-size: 15px;
 }
 
 .row {
@@ -640,15 +795,100 @@ onBeforeUnmount(() => {
 .access-state {
   margin: 14px 0 16px;
   font-size: 13px;
+  color: var(--text-muted);
 }
 
+.access-state strong {
+  color: var(--text);
+}
+
+.audit-list {
+  margin: 12px 0 0;
+  padding: 0;
+  list-style: none;
+  max-height: 320px;
+  overflow-y: auto;
+  font-size: 12px;
+}
+
+.audit-list li {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 7px 6px;
+  margin: 0 -6px;
+  border-radius: 6px;
+  border-bottom: 1px solid var(--border);
+}
+
+.audit-list li:hover {
+  background: var(--surface-soft);
+}
+
+.audit-time {
+  color: var(--text-muted);
+  white-space: nowrap;
+}
+
+.audit-subject {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 260px;
+}
+
+.audit-detail {
+  color: var(--text-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 320px;
+}
+
+/* 开关行：原生 checkbox 经 appearance:none 重绘为 iOS 风格滑动开关。 */
 .switch-row {
   display: flex;
   align-items: center;
-  gap: 9px;
-  margin-bottom: 18px;
+  gap: 10px;
+  margin-bottom: 16px;
   font-size: 14px;
   cursor: pointer;
+  user-select: none;
+}
+
+.switch-row input[type='checkbox'] {
+  position: relative;
+  width: 36px;
+  height: 20px;
+  flex: none;
+  margin: 0;
+  border: none;
+  border-radius: 999px;
+  background: #d3d8e0;
+  appearance: none;
+  cursor: pointer;
+  transition: background 0.15s;
+}
+
+.switch-row input[type='checkbox']::before {
+  content: '';
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: #fff;
+  box-shadow: 0 1px 2px rgba(16, 24, 40, 0.25);
+  transition: transform 0.15s;
+}
+
+.switch-row input[type='checkbox']:checked {
+  background: var(--primary);
+}
+
+.switch-row input[type='checkbox']:checked::before {
+  transform: translateX(16px);
 }
 
 select.input {

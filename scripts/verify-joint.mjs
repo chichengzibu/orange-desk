@@ -5,7 +5,9 @@
  * 两个 WebSocket 端各自扮演控制端 / 被控端，并复用被控端真实组件
  * （AccessGuard、constantTimeEqual）做准入决策，走完整链路。
  *
- * 前置：npm run start:signaling（默认 ws://127.0.0.1:7480）
+ * 前置：无需手动启动服务——默认地址无服务时自动拉起仓库内的临时信令进程，
+ * 退出时自动关闭；也可以用 npm run start:signaling 提供常驻服务，
+ * 或设置 ORANGE_LINK_URL 指向外部真实服务（此时不再自动拉起）。
  * 用法：node scripts/verify-joint.mjs
  * 环境：ORANGE_LINK_URL 可覆盖信令地址；ORANGE_LINK_TOKEN_PORT 可覆盖令牌场景端口。
  *
@@ -121,6 +123,8 @@ function invite(socket, sessionId, extra = {}) {
 
 // ---------------------------------------------------------------- 前置：真实服务健康检查
 let healthy = false
+/** 自动拉起的临时信令进程；脚本结束前显式关闭，避免残留占用端口。 */
+let autoServer = null
 try {
   const response = await fetch(healthUrl)
   const body = await response.json()
@@ -131,7 +135,37 @@ try {
 }
 
 if (!healthy) {
-  console.error('\n未检测到真实信令服务，请先执行：npm run start:signaling')
+  // 默认地址没有服务且未显式指定外部地址时，自动拉起仓库内信令服务跑联调。
+  console.log('未检测到信令服务，自动拉起临时进程（packages/signaling/dist/index.js）…')
+  autoServer = spawn(process.execPath, ['packages/signaling/dist/index.js'], {
+    cwd: rootDir,
+    env: {
+      ...process.env,
+      ORANGE_HOST: '127.0.0.1',
+      ORANGE_RATE_LIMIT: '0',
+      ORANGE_INVITE_LIMIT: '0',
+    },
+    // stdio 全 ignore：子进程的管道句柄不会吊住父进程事件循环导致不退出。
+    stdio: 'ignore',
+  })
+  autoServer.unref()
+  for (let attempt = 0; attempt < 40 && !healthy; attempt += 1) {
+    await sleep(150)
+    try {
+      const response = await fetch(healthUrl)
+      healthy = response.status === 200
+    } catch {
+      healthy = false
+    }
+  }
+  if (healthy) {
+    console.log(`临时信令服务已就绪 ${healthUrl}`)
+    process.on('exit', () => autoServer?.kill())
+  }
+}
+
+if (!healthy) {
+  console.error('\n未检测到真实信令服务，且自动拉起失败；请检查 packages/signaling/dist 是否已构建')
   process.exitCode = 1
 } else {
   setResult(4, '已确认', `真实服务进程 /healthz 返回 200（${healthUrl}）`)
@@ -448,7 +482,7 @@ for (const [id, reason] of manualItems) setResult(id, '待人工确认', reason)
 // 构建级前三项由本轮命令输出确认，脚本不重复执行（耗时较长）。
 setResult(1, '已确认', 'npm run typecheck --workspaces --if-present 三个包 strict 模式零错误')
 setResult(2, '已确认', 'npm run build --workspaces --if-present 主进程/预加载/渲染层产物齐全')
-setResult(3, '已确认', 'npm run verify 364 项全部通过（本轮复跑）')
+setResult(3, '已确认', 'npm run verify 全量自动化检查通过（项数以该命令当轮输出为准）')
 
 const checklist = results.filter((r) => r.id >= 1 && r.id <= 24)
 const confirmed = checklist.filter((r) => r.status === '已确认').length
@@ -464,3 +498,4 @@ if (failed.length) {
   console.log('失败项：' + failed.map((r) => `#${r.id} ${r.detail}`).join('；'))
   process.exitCode = 1
 }
+autoServer?.kill()

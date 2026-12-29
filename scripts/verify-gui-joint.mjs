@@ -2,7 +2,8 @@
  * GUI 双端联调（真实 Electron 双实例 + Chrome DevTools Protocol）
  *
  * 前置：
- *   1. npm run start:signaling（7480）
+ *   1. 信令服务可缺省——默认地址无服务时自动拉起仓库内临时进程，结束/退出时关闭；
+ *      也可用 npm run start:signaling（7480）提供常驻服务
  *   2. 以隔离 userData 启动两个客户端，且清除宿主的 ELECTRON_RUN_AS_NODE：
  *      env -u ELECTRON_RUN_AS_NODE ./node_modules/electron/dist/electron.exe packages/desktop \
  *        --user-data-dir=<temp>/host --remote-debugging-port=9222 --no-sandbox
@@ -331,6 +332,40 @@ async function health() {
   return fetch(`http://127.0.0.1:${HEALTH_PORT}/healthz`).then((r) => r.json())
 }
 
+/** 默认地址无服务且未指定外部地址时自动拉起仓库内临时信令进程；返回服务模式。 */
+let autoServer = null
+async function ensureSignaling() {
+  try {
+    const body = await health()
+    if (body?.status === 'ok') return 'existing'
+  } catch {
+    // 无服务时走自动拉起。
+  }
+  if (process.env.ORANGE_LINK_URL) return 'none'
+  console.log('未检测到信令服务，自动拉起临时进程（packages/signaling/dist/index.js）…')
+  autoServer = spawn(process.execPath, ['packages/signaling/dist/index.js'], {
+    cwd: rootDir,
+    env: {
+      ...process.env,
+      ORANGE_HOST: '127.0.0.1',
+      ORANGE_RATE_LIMIT: '0',
+      ORANGE_INVITE_LIMIT: '0',
+    },
+    stdio: 'ignore',
+  })
+  autoServer.unref()
+  for (let attempt = 0; attempt < 40; attempt += 1) {
+    await sleep(150)
+    try {
+      const body = await health()
+      if (body?.status === 'ok') return 'spawned'
+    } catch {
+      // 继续等待就绪。
+    }
+  }
+  return 'none'
+}
+
 async function connectGui(pairingCode) {
   await controller.evaluate(`(() => { location.hash = '#/'; const close = document.querySelector('.toast button'); if (close) close.click(); return true; })()`)
   await sleep(500)
@@ -550,6 +585,7 @@ try {
   instances = await ensureInstances()
   await host.attach()
   await controller.attach()
+  await ensureSignaling()
 
   // 固定渲染层界面语言为 zh-CN：GUI 断言按中文文案匹配按钮与提示，需要确定性语言环境。
   for (const page of [host, controller]) {
@@ -566,15 +602,17 @@ try {
   console.log('控制端初始状态：', JSON.stringify(controllerState))
 
   // 优先选择最后一块屏幕，便于多屏环境验证非主屏捕获。
+  // settings store 由设备 store 在信令连接后惰性创建，先等它就绪再操作。
+  await pollState(host, (s) => s.settings !== null, 5_000)
   await host.evaluate(`(async () => {
     const app = document.querySelector('#app').__vue_app__;
-    const settings = app.config.globalProperties.$pinia._s.get('settings');
+    const settings = app.config.globalProperties.$pinia._s.get('settings') ?? null;
     const sources = await window.orangedesk.desktop.getSources();
     const selected = sources[sources.length - 1];
-    if (selected) settings.setCaptureSource(selected.name, selected.displayId || '');
+    if (selected && settings) settings.setCaptureSource(selected.name, selected.displayId || '');
     // GUI 联调固定关闭隐私屏：遮挡窗与 CDP/OS 级输入注入的干扰由隐私屏专项人工验收，
     // 避免键鼠/中继采集两项受遮挡影响产生环境噪音（隐私屏实现由 verify-privacy-package 断言）。
-    settings.privacyScreen = false;
+    if (settings) settings.privacyScreen = false;
     return true;
   })()`)
 
@@ -721,7 +759,14 @@ try {
     `GUI 画面：video=${JSON.stringify(frame)}，本机采集=${JSON.stringify(captureInfo)}，模式=${cSession?.mode ?? '未知'}；${hasPicture && frame.brightRatio > 0.05 ? '已从真实视频帧采样到高亮测试靶子，排除黑屏' : '画面流存在但未采样到预期高亮内容'}`,
   )
 
-  const driverInfo = await host.evaluate(`window.orangedesk.input.getInfo()`)
+  // 主进程的输入桥接在后台启动并重试（冷编译在负载下可能超过单次超时），
+  // 键鼠断言前先等驱动就绪，避免把启动时序误判为注入失败。
+  let driverInfo = await host.evaluate(`window.orangedesk.input.getInfo()`)
+  const driverDeadline = Date.now() + 40_000
+  while (!driverInfo?.available && Date.now() < driverDeadline) {
+    await sleep(500)
+    driverInfo = await host.evaluate(`window.orangedesk.input.getInfo()`)
+  }
   const inputSent = await sendControllerInput({
     type: 'mouse-move',
     x: probePoints.button.x,
@@ -1003,6 +1048,7 @@ try {
     }
   }
   if (instances.length) console.log('已关闭本次启动的 Electron 实例')
+  autoServer?.kill()
 }
 
 const checklist = results.filter((r) => r.id >= 1 && r.id <= 24)

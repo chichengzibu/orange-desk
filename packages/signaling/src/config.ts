@@ -1,3 +1,6 @@
+import { existsSync } from 'node:fs'
+import { dirname, join } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import {
   DEVICE_TIMEOUT,
   HEARTBEAT_INTERVAL,
@@ -33,6 +36,11 @@ export interface ServerConfig {
   turnUrls?: string[]
   /** 临时凭据有效期（秒）。 */
   turnTtlSeconds?: number
+  /**
+   * 网页控制端静态文件目录：存在时直接从信令端口托管，
+   * 手机打开 http://服务地址:端口 即可使用，无需单独部署静态服务器。
+   */
+  webDir?: string
 }
 
 function parsePort(value: string | undefined, fallback: number): number {
@@ -47,6 +55,12 @@ function parseLimit(value: string | undefined, fallback: number): number {
   return Number.isInteger(parsed) && parsed >= 0 ? parsed : fallback
 }
 
+/** 未显式配置时探测仓库内网页端构建产物（packages/signaling/dist 或 src 向上两级）。 */
+function detectWebDir(): string | undefined {
+  const candidate = join(dirname(fileURLToPath(import.meta.url)), '..', '..', 'web', 'dist')
+  return existsSync(candidate) ? candidate : undefined
+}
+
 /** 从环境变量读取服务配置，未设置时使用默认值。 */
 export function loadConfig(): ServerConfig {
   const token = process.env.ORANGE_ACCESS_TOKEN?.trim()
@@ -57,6 +71,7 @@ export function loadConfig(): ServerConfig {
     .split(',')
     .map((item) => item.trim())
     .filter(Boolean)
+  const webDir = process.env.ORANGE_WEB_DIR?.trim() || detectWebDir()
   return {
     host: process.env.ORANGE_HOST ?? '0.0.0.0',
     port: parsePort(process.env.ORANGE_PORT, 7480),
@@ -73,5 +88,6 @@ export function loadConfig(): ServerConfig {
     ...(turnSecret ? { turnSecret } : {}),
     ...(turnUrls.length ? { turnUrls } : {}),
     turnTtlSeconds: parseLimit(process.env.ORANGE_TURN_TTL, TURN_CREDENTIAL_TTL_SECONDS),
+    ...(webDir ? { webDir } : {}),
   }
 }

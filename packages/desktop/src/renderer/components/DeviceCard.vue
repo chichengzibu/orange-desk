@@ -2,10 +2,12 @@
 import { computed } from 'vue'
 import type { DeviceInfo, Platform } from '@orange-desk/shared'
 import StatusBadge from './StatusBadge.vue'
+import { useDeviceStore } from '@/stores/device'
 import { t } from '@/i18n'
 
 const props = defineProps<{ device: DeviceInfo }>()
 const emit = defineEmits<{ connect: [device: DeviceInfo] }>()
+const deviceStore = useDeviceStore()
 
 const platformLabel = computed<Record<Platform, string>>(() => ({
   windows: 'Windows',
@@ -28,8 +30,24 @@ const systemLabel = computed(
         <strong>{{ device.name }}</strong>
         <StatusBadge :label="t('common.online')" tone="success" />
         <span v-if="device.capabilities.unattended" class="capability">{{ t('common.unattended') }}</span>
+        <span v-if="device.capabilities.service" class="capability">{{ t('deviceCard.serviceTag') }}</span>
+        <span
+          v-else-if="device.capabilities.secureDesktop === false"
+          class="capability capability-warn"
+          :title="t('deviceCard.secureDesktopHint')"
+        >
+          {{ t('deviceCard.secureDesktopTag') }}
+        </span>
       </div>
       <p>{{ systemLabel }} · Orange Desk {{ device.appVersion }}</p>
+      <input
+        class="input device-note"
+        type="text"
+        maxlength="50"
+        :placeholder="t('deviceList.notePlaceholder')"
+        :value="deviceStore.deviceNotes[device.id] ?? ''"
+        @change="deviceStore.setDeviceNote(device.id, ($event.target as HTMLInputElement).value)"
+      />
     </div>
     <button class="btn btn-primary" @click="emit('connect', device)">{{ t('deviceCard.connect') }}</button>
   </article>
@@ -44,7 +62,8 @@ const systemLabel = computed(
 }
 
 .device-card:hover {
-  border-color: var(--border-strong);
+  border-color: #d0d5dd;
+  box-shadow: var(--shadow);
 }
 
 .device-icon {
@@ -53,7 +72,7 @@ const systemLabel = computed(
   width: 44px;
   height: 44px;
   flex-shrink: 0;
-  border-radius: 11px;
+  border-radius: 12px;
   background: var(--primary-soft);
   color: var(--primary-hover);
   font-size: 20px;
@@ -84,12 +103,26 @@ const systemLabel = computed(
   font-size: 12px;
 }
 
+.device-note {
+  margin-top: 6px;
+  max-width: 260px;
+  padding: 4px 8px;
+  font-size: 12px;
+}
+
 .capability {
   padding: 3px 8px;
-  border: 1px solid var(--border-strong);
+  border: 1px solid var(--border);
+  background: var(--surface-soft);
   border-radius: 999px;
   color: var(--text-muted);
   font-size: 11px;
   white-space: nowrap;
+}
+
+.capability-warn {
+  border-color: #fde4c3;
+  background: #fff8ef;
+  color: var(--warning, #d97706);
 }
 </style>

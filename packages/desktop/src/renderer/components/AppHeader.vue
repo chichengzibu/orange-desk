@@ -71,6 +71,9 @@ const statusTone = {
   padding: 0 8px 0 20px;
   border-bottom: 1px solid var(--border);
   background: var(--surface);
+  position: relative;
+  z-index: 2;
+  box-shadow: var(--shadow-sm);
   -webkit-app-region: drag;
   user-select: none;
 }
@@ -101,11 +104,12 @@ const statusTone = {
 }
 
 .edition {
-  padding: 2px 6px;
-  border-radius: 5px;
+  padding: 2px 8px;
+  border-radius: 999px;
   background: var(--primary-soft);
   color: var(--primary-hover);
   font-size: 11px;
+  font-weight: 600;
 }
 
 .tabs {
@@ -116,11 +120,13 @@ const statusTone = {
 
 .tab {
   height: 100%;
-  padding: 0 14px;
+  padding: 0 16px;
   border: 0;
   border-bottom: 2px solid transparent;
   background: transparent;
   color: var(--text-muted);
+  font-size: 14px;
+  transition: color 0.15s, border-color 0.15s;
 }
 
 .tab:hover {
@@ -140,22 +146,24 @@ const statusTone = {
 }
 
 .window-controls button {
-  width: 34px;
-  height: 34px;
+  width: 36px;
+  height: 36px;
   border: 0;
+  border-radius: 8px;
   background: transparent;
   color: var(--text-muted);
   font-size: 18px;
   line-height: 1;
+  transition: background 0.15s, color 0.15s;
 }
 
 .window-controls button:hover {
-  background: #f3f4f6;
+  background: rgba(16, 24, 40, 0.06);
   color: var(--text);
 }
 
 .window-controls .close:hover {
-  background: #fee2e2;
+  background: #fdeaea;
   color: var(--danger);
 }
 </style>

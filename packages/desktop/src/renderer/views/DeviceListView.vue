@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, nextTick, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import {
   isAccessSecret,
@@ -10,11 +10,14 @@ import {
 import DeviceCard from '@/components/DeviceCard.vue'
 import { useDeviceStore } from '@/stores/device'
 import { useSessionStore } from '@/stores/session'
+import { useSettingsStore } from '@/stores/settings'
+import { encodeQrMatrix } from '@/services/qr-code'
 import { t } from '@/i18n'
 
 const router = useRouter()
 const deviceStore = useDeviceStore()
 const sessionStore = useSessionStore()
+const settingsStore = useSettingsStore()
 
 const selected = ref<DeviceInfo | null>(null)
 const accessMode = ref<AccessMode>('pairing')
@@ -30,8 +33,27 @@ const canSubmit = computed(() => {
 
 const isRemembered = (device: DeviceInfo): boolean =>
   deviceStore.trusted.some((item: { id: string }) => item.id === device.id)
-const rememberedDevices = computed(() => deviceStore.devices.filter(isRemembered))
-const otherDevices = computed(() => deviceStore.devices.filter((device) => !isRemembered(device)))
+
+/** 设备搜索（对标 UU 设备搜索）：按名称、设备 ID 或本机备注过滤。 */
+const searchQuery = ref('')
+function matchesSearch(device: DeviceInfo): boolean {
+  const query = searchQuery.value.trim().toLowerCase()
+  if (!query) return true
+  const note = deviceStore.deviceNotes[device.id] ?? ''
+  return (
+    device.name.toLowerCase().includes(query) ||
+    device.id.toLowerCase().includes(query) ||
+    note.toLowerCase().includes(query)
+  )
+}
+/** 网页控制端标签页（含手机扫码打开的页面）无法被控，不在设备列表渲染；
+ *  store 仍保留它们，供「收到远程连接请求」弹窗与隐私屏解析对端名称。 */
+const isWebController = (device: DeviceInfo): boolean => device.appVersion === 'web'
+const rememberedDevices = computed(() => deviceStore.devices.filter((device) => !isWebController(device) && isRemembered(device) && matchesSearch(device)))
+const otherDevices = computed(() => deviceStore.devices.filter((device) => !isWebController(device) && !isRemembered(device) && matchesSearch(device)))
+const searchNoMatch = computed(
+  () => searchQuery.value.trim().length > 0 && rememberedDevices.value.length === 0 && otherDevices.value.length === 0,
+)
 
 async function openConnect(device: DeviceInfo): Promise<void> {
   // 已记住的设备直接连接，后台运行期间无需重复输入凭据。
@@ -77,12 +99,79 @@ async function connectRemembered(device: DeviceInfo): Promise<void> {
 async function refreshCode(): Promise<void> {
   await deviceStore.regeneratePairingCode()
 }
+
+// ---- 网页控制端二维码（手机扫码打开信令服务托管的网页控制端，对标 UU 手机扫码连接）----
+const qrOpen = ref(false)
+const qrMatrix = ref<boolean[][] | null>(null)
+const qrError = ref(false)
+const qrCanvas = ref<HTMLCanvasElement | null>(null)
+
+/** 手机浏览器需要 http(s) 地址，把信令的 ws(s) 地址转换后作为二维码内容。 */
+const qrContent = computed(() => {
+  const url = settingsStore.signalingUrl
+  if (url.startsWith('wss://')) return `https://${url.slice('wss://'.length)}`
+  if (url.startsWith('ws://')) return `http://${url.slice('ws://'.length)}`
+  return url
+})
+
+function renderQr(): void {
+  const canvas = qrCanvas.value
+  const matrix = qrMatrix.value
+  if (!canvas || !matrix) return
+  const ctx = canvas.getContext('2d')
+  if (!ctx) return
+  const moduleSize = 6
+  const quietZone = 4
+  const count = matrix.length
+  const canvasSize = (count + quietZone * 2) * moduleSize
+  canvas.width = canvasSize
+  canvas.height = canvasSize
+  ctx.fillStyle = '#ffffff'
+  ctx.fillRect(0, 0, canvasSize, canvasSize)
+  ctx.fillStyle = '#111111'
+  for (let row = 0; row < count; row++) {
+    for (let col = 0; col < count; col++) {
+      if (matrix[row]?.[col]) {
+        ctx.fillRect((col + quietZone) * moduleSize, (row + quietZone) * moduleSize, moduleSize, moduleSize)
+      }
+    }
+  }
+}
+
+async function openQr(): Promise<void> {
+  qrError.value = false
+  qrMatrix.value = null
+  try {
+    qrMatrix.value = encodeQrMatrix(qrContent.value)
+  } catch {
+    qrError.value = true
+  }
+  qrOpen.value = true
+  await nextTick()
+  renderQr()
+}
+
+function closeQr(): void {
+  qrOpen.value = false
+}
 </script>
 
 <template>
   <div class="page">
     <h1 class="page-title">{{ t('deviceList.title') }}</h1>
     <p class="page-subtitle">{{ t('deviceList.subtitle') }}</p>
+
+    <div class="qr-entry">
+      <button class="btn btn-sm" @click="openQr">{{ t('deviceList.qrButton') }}</button>
+    </div>
+
+    <input
+      v-if="deviceStore.devices.length"
+      class="input device-search"
+      type="search"
+      v-model="searchQuery"
+      :placeholder="t('deviceList.searchPlaceholder')"
+    />
 
     <section v-if="deviceStore.local" class="local-card card">
       <div class="local-main">
@@ -113,6 +202,14 @@ async function refreshCode(): Promise<void> {
             <span class="hint">
               {{ device.status === 'online' ? t('deviceList.onlineReady') : t('deviceList.offlineSoon') }}
             </span>
+            <input
+              class="input device-note"
+              type="text"
+              maxlength="50"
+              :placeholder="t('deviceList.notePlaceholder')"
+              :value="deviceStore.deviceNotes[device.id] ?? ''"
+              @change="deviceStore.setDeviceNote(device.id, ($event.target as HTMLInputElement).value)"
+            />
           </div>
           <button class="btn btn-sm" :disabled="device.status !== 'online'" @click="connectRemembered(device)">
             {{ t('deviceList.connect') }}
@@ -144,6 +241,10 @@ async function refreshCode(): Promise<void> {
         :device="device"
         @connect="openConnect"
       />
+    </div>
+    <div v-else-if="searchNoMatch" class="empty-state card">
+      <strong>{{ t('deviceList.searchNoMatch') }}</strong>
+      <span>{{ t('deviceList.searchNoMatchHint') }}</span>
     </div>
     <div v-else-if="!rememberedDevices.length" class="empty-state card">
       <strong>{{ t('deviceList.emptyTitle') }}</strong>
@@ -209,10 +310,39 @@ async function refreshCode(): Promise<void> {
         </div>
       </section>
     </div>
+
+    <div v-if="qrOpen" class="overlay">
+      <section class="dialog card qr-dialog">
+        <h2>{{ t('deviceList.qrTitle') }}</h2>
+        <div v-if="qrError" class="hint qr-error">{{ t('deviceList.qrTooLong') }}</div>
+        <template v-else>
+          <div class="qr-canvas-wrap">
+            <canvas ref="qrCanvas" class="qr-canvas"></canvas>
+          </div>
+          <p class="mono qr-url">{{ qrContent }}</p>
+          <p class="hint">{{ t('deviceList.qrHint') }}</p>
+        </template>
+        <div class="actions">
+          <button class="btn" @click="closeQr">{{ t('common.cancel') }}</button>
+        </div>
+      </section>
+    </div>
   </div>
 </template>
 
 <style scoped>
+.device-search {
+  margin-bottom: 16px;
+  max-width: 360px;
+}
+
+.device-note {
+  margin-top: 4px;
+  max-width: 220px;
+  padding: 3px 8px;
+  font-size: 12px;
+}
+
 .remembered-section {
   margin-bottom: 28px;
 }
@@ -222,6 +352,12 @@ async function refreshCode(): Promise<void> {
   align-items: center;
   gap: 14px;
   padding: 12px 18px;
+  transition: border-color 0.15s, box-shadow 0.15s;
+}
+
+.remembered-item:hover {
+  border-color: #d0d5dd;
+  box-shadow: var(--shadow);
 }
 
 .remembered-info {
@@ -241,6 +377,7 @@ async function refreshCode(): Promise<void> {
 
 .status-dot.online {
   background: #22c55e;
+  box-shadow: 0 0 0 3px rgba(34, 197, 94, 0.16);
 }
 
 .btn-ghost {
@@ -254,6 +391,9 @@ async function refreshCode(): Promise<void> {
   gap: 32px;
   padding: 20px 24px;
   margin-bottom: 30px;
+  /* 本机设备卡片用品牌橙淡渐变突出，与远端设备卡片形成层级差。 */
+  background: linear-gradient(135deg, #fff7ef 0%, var(--surface) 58%);
+  border-color: #f3ddc9;
 }
 
 .local-main,
@@ -290,7 +430,7 @@ async function refreshCode(): Promise<void> {
 
 .section-heading h2 {
   margin: 0;
-  font-size: 16px;
+  font-size: 15px;
 }
 
 .device-list {
@@ -309,8 +449,10 @@ async function refreshCode(): Promise<void> {
 }
 
 .dialog {
-  width: 420px;
-  padding: 26px;
+  width: 440px;
+  padding: 24px 26px;
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-lg);
 }
 
 .dialog h2 {
@@ -324,27 +466,30 @@ async function refreshCode(): Promise<void> {
 
 .mode-switch {
   display: flex;
-  gap: 8px;
-  padding: 4px;
+  gap: 4px;
+  padding: 3px;
   border: 1px solid var(--border);
-  border-radius: 9px;
-  background: var(--surface-muted, rgba(15, 23, 42, 0.03));
+  border-radius: 10px;
+  background: var(--surface-soft);
 }
 
 .mode-btn {
   flex: 1;
-  padding: 8px 10px;
+  padding: 7px 10px;
   border: 0;
-  border-radius: 6px;
+  border-radius: 7px;
   background: transparent;
   color: var(--text-muted);
   font-size: 13px;
   cursor: pointer;
+  transition: background 0.15s, color 0.15s, box-shadow 0.15s;
 }
 
 .mode-btn.active {
-  background: var(--primary);
-  color: #fff;
+  background: var(--surface);
+  color: var(--primary-hover);
+  font-weight: 600;
+  box-shadow: var(--shadow-sm);
 }
 
 .mode-btn:disabled {
@@ -357,5 +502,41 @@ async function refreshCode(): Promise<void> {
   justify-content: flex-end;
   gap: 10px;
   margin-top: 24px;
+}
+
+.qr-entry {
+  margin-bottom: 16px;
+}
+
+.qr-dialog {
+  width: 360px;
+  text-align: center;
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-lg);
+}
+
+.qr-dialog h2 {
+  margin-bottom: 10px;
+}
+
+.qr-canvas-wrap {
+  display: flex;
+  justify-content: center;
+  margin: 6px 0 14px;
+}
+
+.qr-canvas {
+  image-rendering: pixelated;
+  border-radius: 8px;
+}
+
+.qr-url {
+  margin: 0 0 10px;
+  font-size: 13px;
+  word-break: break-all;
+}
+
+.qr-error {
+  margin: 18px 0;
 }
 </style>

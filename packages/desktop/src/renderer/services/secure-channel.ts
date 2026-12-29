@@ -80,7 +80,9 @@ export class SecureChannel {
         } else {
           const ready = await this.crypto.waitReady(E2EE_HANDSHAKE_TIMEOUT)
           if (ready && this.crypto.isReady) wire = await this.crypto.seal(message)
-          else if (!this.fallbackWarned) {
+          // 明文兜底提示只在「协商意外未完成」时触发：网页端把本层 onError
+          // 接到会话失败处理，禁用模式（HTTP 非安全上下文）是预期行为，不能误杀会话。
+          else if (!this.fallbackWarned && !this.crypto.isDisabled) {
             this.fallbackWarned = true
             this.onError('加密协商未完成，本次数据以明文发送')
           }

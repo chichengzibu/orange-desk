@@ -9,9 +9,11 @@ import {
   createAccessProof,
   DEFAULT_QUALITY_CONFIG,
   deriveAccessKey,
+  ErrorCode,
   generateId,
   isAccessSecret,
   isPairingCode,
+  isPreloginDevice,
   HOST_CONNECT_TIMEOUT,
   INVITE_RESPONSE_TIMEOUT,
   P2P_CONNECT_TIMEOUT,
@@ -25,8 +27,11 @@ import {
   type ConnectionQuality,
   type DataChannelMessage,
   type DeviceInfo,
+  type FsEntry,
   type InputEvent,
+  type QualityProfile,
   type QualityTargets,
+  type RemotePowerAction,
   type SessionInvitePayload,
   type SessionRole,
   type TransferRecord,
@@ -34,6 +39,7 @@ import {
 import { CaptureService, type CaptureSession } from '../services/capture-service'
 import { toAbsoluteInput } from '../services/input-mapping'
 import { FileTransferService } from '../services/file-transfer'
+import { createDiskFileSource } from '../services/remote-fs-source'
 import { PeerSession, type PeerState } from '../services/peer-session'
 import { RelayCapture } from '../services/relay-capture'
 import { RelayAudioPlayer, RelayAudioSender } from '../services/relay-audio'
@@ -59,6 +65,10 @@ export interface ConnectCredential {
 }
 
 const captureService = new CaptureService()
+/** 合法画质档位集合，校验数据通道传入的档位。 */
+const QUALITY_PROFILES: readonly QualityProfile[] = ['smooth', 'balanced', 'sharp', 'ultra']
+/** 断线后自动重连的最大轮数；超过后提示用户手动重试。 */
+const RECONNECT_MAX_ATTEMPTS = 3
 const fileTransfers = new FileTransferService()
 const sessionCrypto = new SessionCrypto()
 const qualityController = new AdaptiveQualityController(DEFAULT_QUALITY_CONFIG)
@@ -80,6 +90,8 @@ export const useSessionStore = defineStore('session', () => {
   const quality = ref<ConnectionQuality | null>(null)
   const qualityTargets = ref<QualityTargets>(qualityTargetsForLevel(1))
   const qualityLevel = ref(1)
+  /** 会话中用户选择的画质档位（对标 UU 清晰度选择）；双端各自维护显示值。 */
+  const qualityProfile = ref<QualityProfile>(useSettingsStore().quality.profile)
   const securityCode = ref<string | null>(null)
   const encrypted = ref(false)
   const upgrading = ref(false)
@@ -87,6 +99,8 @@ export const useSessionStore = defineStore('session', () => {
   const audioCaptured = ref(false)
   /** 控制端播放远端声音的音量（0~1）；静音为 0。 */
   const remoteVolume = ref(1)
+  /** 断线自动重连进行中（会话页横幅提示）。 */
+  const reconnecting = ref(false)
   /** 最近一次从远端收到并写入系统剪贴板的快照，用于同步结果诊断。 */
   const lastClipboardReceived = ref<{
     text: string
@@ -114,6 +128,8 @@ export const useSessionStore = defineStore('session', () => {
   let keyAnnounced = false
   /** 画质目标仅在变化时下发，避免每个采样周期重复调用 WebRTC API。 */
   let lastTargetsKey = ''
+  /** 被控端会话级画质基准：控制端经数据通道切换后覆盖设置页偏好，会话结束清空。 */
+  let qualityOverride: QualityProfile | null = null
   /** 加密就绪时数据通道可能尚未绑定，等绑定完成后再交换长期信任密钥。 */
   let pendingTrustGrant = false
   let fallbackTimer: number | null = null
@@ -122,8 +138,13 @@ export const useSessionStore = defineStore('session', () => {
   let qualityTimer: number | null = null
   /** 控制端等待被控端应答邀请的超时定时器（被控端不应答时自我解锁）。 */
   let inviteTimer: number | null = null
+  /** 邀请超时取消与已结束的会话碰撞时，防止「会话不存在」回执覆盖「对方未响应」提示。 */
+  let timeoutCancelSent = false
   /** 被控端接受邀请后等待通道建立的超时定时器（控制端消失时释放捕获并复位）。 */
   let hostConnectTimer: number | null = null
+  /** 最近一次连接发起的设备与凭据；断线自动重连复用（reset 不清，仅手动挂断或放弃重连时清）。 */
+  let lastConnectContext: { device: DeviceInfo; credential: ConnectCredential } | null = null
+  let reconnectAttempts = 0
 
   // ---------- 定时器与资源 ----------
 
@@ -243,7 +264,34 @@ export const useSessionStore = defineStore('session', () => {
     connectionMode.value = 'p2p'
   }
 
+  // 审计：会话建立即时记录（本机视角，控制端与被控端都记）。
+  // 结束记录放在 reset() 内同步完成：状态归 idle 时对端信息已被清空。
+  watch(state, (next, prev) => {
+    if (next === 'connected' && prev !== 'connected') {
+      // 连接成功（含自动重连恢复）后重连计数归零。
+      reconnectAttempts = 0
+      const remote = remoteDevice.value
+      window.orangedesk.audit.record(
+        'session-start',
+        remote ? `${remote.name}（${remote.id}）` : (remoteId.value ?? '未知'),
+        `${role.value === 'host' ? '被控端' : '控制端'} · ${connectionMode.value}`,
+      )
+    }
+  })
+
   function reset(): void {
+    if (state.value === 'connected') {
+      const remote = remoteDevice.value
+      window.orangedesk.audit.record(
+        'session-end',
+        remote ? `${remote.name}（${remote.id}）` : (remoteId.value ?? '未知'),
+        role.value === 'host' ? '被控端' : '控制端',
+      )
+      // 开启「断开后锁定」时，已建立的会话结束后锁定本机（对标 UU 远程锁定）。
+      if (role.value === 'host' && useSettingsStore().lockAfterSession && window.orangedesk.power) {
+        void window.orangedesk.power.execute('lock')
+      }
+    }
     // 被控端退出会话即关闭隐私屏（含用户手动开启的情况）
     if (role.value === 'host' && window.orangedesk.privacy) {
       void window.orangedesk.privacy.set(false)
@@ -256,10 +304,18 @@ export const useSessionStore = defineStore('session', () => {
     remoteId.value = null
     remoteDevice.value = null
     incoming.value = null
+    chatMessages.value = []
+    hostDisplays.value = []
+    fsNotice.value = ''
+    qualityOverride = null
+    qualityProfile.value = useSettingsStore().quality.profile
   }
 
   function fail(message: string): void {
     error.value = message
+    // 自动重连过程中的确定性失败（协商失败、直连超时且不允许中继等）：
+    // 中止重连循环，保留本轮具体错误。
+    reconnecting.value = false
     // 通知对端结束会话，避免对方停在 connecting 状态。
     if (sessionId.value && signaling.isConnected) {
       signaling.send('session-end', { sessionId: sessionId.value, reason: message })
@@ -330,6 +386,99 @@ export const useSessionStore = defineStore('session', () => {
         if (role.value === 'host') {
           const bounds = useSettingsStore().captureBounds
           window.orangedesk.input.inject(toAbsoluteInput(message.event, bounds))
+        }
+        break
+      case 'sas':
+        // 控制端请求触达登录界面/锁屏：由本机输入桥执行 SAS，注入线程已在输入桌面上。
+        if (role.value === 'host') {
+          void (async () => {
+            const result = await window.orangedesk.input.sendSas()
+            if (!result.ok) {
+              // 本地桥接被系统拒绝（未装服务且非 SYSTEM）时明确报错，
+              // 控制端不再误以为安全界面已弹出。
+              error.value = t('store.sasRejected')
+            }
+          })()
+        }
+        break
+      case 'fs-list':
+        // 控制端浏览被控端文件（远程文件管理第一阶段）：主进程读本机目录后经数据通道回报。
+        if (role.value === 'host') {
+          void (async () => {
+            const result = await window.orangedesk.remoteFs.list(message.path)
+            sendData({
+              kind: 'fs-list-result',
+              requestId: message.requestId,
+              ok: result.ok,
+              ...(result.error ? { error: result.error } : {}),
+              ...(result.path !== undefined ? { path: result.path } : {}),
+              ...(result.parent !== undefined ? { parent: result.parent } : {}),
+              ...(result.truncated ? { truncated: true } : {}),
+              ...(result.entries ? { entries: result.entries } : {}),
+            })
+          })()
+        }
+        break
+      case 'fs-read':
+        // 控制端请求下载被控端文件：stat 校验后经文件传输通道发回。
+        if (role.value === 'host') void serveFsRead(message.requestId, message.path)
+        break
+      case 'fs-read-dir':
+        // 控制端请求下载整个目录：遍历后逐文件发回，relPath 保留结构。
+        if (role.value === 'host') void serveFsReadDir(message.requestId, message.path)
+        break
+      case 'fs-read-result':
+        if (role.value === 'controller') handleFsReadResult(message)
+        break
+      case 'chat':
+        chatMessages.value.push({
+          from: role.value === 'controller' ? 'host' : 'controller',
+          text: message.text,
+          at: message.at,
+        })
+        break
+      case 'display-list-request':
+        // 控制端打开「切换屏幕」面板：回报本机显示器列表（含物理分辨率）。
+        if (role.value === 'host') {
+          void (async () => {
+            const sources = await captureService.getSources()
+            sendData({
+              kind: 'display-list',
+              sources: sources.map((source) => ({
+                id: source.id,
+                name: source.name,
+                ...(source.displayId ? { displayId: source.displayId } : {}),
+                width: source.bounds?.width ?? 0,
+                height: source.bounds?.height ?? 0,
+              })),
+            })
+          })()
+        }
+        break
+      case 'display-list':
+        if (role.value === 'controller') hostDisplays.value = message.sources
+        break
+      case 'display-select':
+        if (role.value === 'host') void switchCaptureSource(message.sourceId)
+        break
+      case 'remote-power':
+        // 控制端发起远程电源（锁定/关机/重启）：主进程校验并执行，审计由其记录。
+        if (role.value === 'host') {
+          void (async () => {
+            const result = await window.orangedesk.power.execute(message.action)
+            if (!result.ok) console.warn('[remote-power] 执行失败:', result.error)
+            // 锁定后输入桌面切换到 winlogon：立即跟随一次，否则下一次
+            // 输入的 400ms 节流窗口内仍落在旧桌面，密码框收不到按键。
+            if (message.action === 'lock') void window.orangedesk.input.refreshDesktop()
+          })()
+        }
+        break
+      case 'quality-set':
+        // 控制端切换清晰度：被控端以新档位为基准继续自适应。
+        if (role.value === 'host' && QUALITY_PROFILES.includes(message.profile)) {
+          qualityProfile.value = message.profile
+          qualityOverride = message.profile
+          applyQualityProfile()
         }
         break
       case 'clipboard':
@@ -452,6 +601,24 @@ export const useSessionStore = defineStore('session', () => {
     }
   }
 
+  /** 以当前档位为基准重算并立即应用画质目标（切换档位时调用）。 */
+  function applyQualityProfile(): void {
+    const base = useSettingsStore().quality
+    qualityController.setConfig({ ...base, profile: qualityProfile.value })
+    applyQualityTargets(qualityController.update(quality.value))
+  }
+
+  /** 切换画质档位：被控端本地立即生效；控制端经数据通道通知被控端执行。 */
+  function setQualityProfile(profile: QualityProfile): void {
+    qualityProfile.value = profile
+    if (role.value === 'host') {
+      qualityOverride = profile
+      applyQualityProfile()
+    } else if (role.value === 'controller') {
+      sendData({ kind: 'quality-set', profile })
+    }
+  }
+
   function startQualitySampling(): void {
     stopQualitySampling()
     qualityTimer = window.setInterval(() => {
@@ -467,7 +634,10 @@ export const useSessionStore = defineStore('session', () => {
           encrypted: encrypted.value,
           updatedAt: Date.now(),
         }
-        qualityController.setConfig(useSettingsStore().quality)
+        const settingsQuality = useSettingsStore().quality
+        qualityController.setConfig(
+          qualityOverride ? { ...settingsQuality, profile: qualityOverride } : settingsQuality,
+        )
         applyQualityTargets(qualityController.update(quality.value))
       })()
     }, QUALITY_SAMPLE_INTERVAL)
@@ -549,7 +719,8 @@ export const useSessionStore = defineStore('session', () => {
     startQualitySampling()
     startClipboardSync()
     startRelayAudio()
-    scheduleUpgrade()
+    // 登录前目标没有 P2P 端点，周期性升级直连必然超时，不调度。
+    if (!isPreloginDevice(remoteDevice.value?.capabilities)) scheduleUpgrade()
   }
 
   async function startRelayCapture(): Promise<void> {
@@ -843,6 +1014,7 @@ export const useSessionStore = defineStore('session', () => {
 
     signaling.on('session-accept', async (message) => {
       if (role.value !== 'controller' || state.value !== 'inviting') return
+      reconnecting.value = false
       clearInviteTimer()
       state.value = 'connecting'
       await ensureCrypto()
@@ -850,6 +1022,13 @@ export const useSessionStore = defineStore('session', () => {
 
       const preference = useSettingsStore().connection.preference
       if (!allowsDirect(preference)) {
+        activateRelay(true)
+        return
+      }
+
+      // 登录前设备只由服务转发画面、不参与 ICE/DTLS，P2P 永远不可达：
+      // 允许中继时直接走中继，省去直连超时等待（与会话页横幅同一判定）。
+      if (allowsRelay(preference) && isPreloginDevice(remoteDevice.value?.capabilities)) {
         activateRelay(true)
         return
       }
@@ -870,16 +1049,36 @@ export const useSessionStore = defineStore('session', () => {
     })
 
     signaling.on('session-reject', (message) => {
+      // 自动重连过程中被明确拒绝：中止重连循环，保留本轮具体原因
+      // （否则应答等待用尽后会被通用的「自动重连失败」覆盖）。
+      reconnecting.value = false
       error.value = peerReasonText(message.payload.reason, 'store.peerRejected')
       resetWithError()
     })
 
     signaling.on('session-cancel', () => {
+      // 自动重连过程中被取消：中止重连循环，保留本轮具体原因。
+      reconnecting.value = false
       error.value = t('store.peerCancelled')
       resetWithError()
     })
 
-    signaling.on('session-end', () => {
+    signaling.on('session-end', (message) => {
+      // 恢复过程中到达的收尾消息忽略，交由重连循环自行判断。
+      if (reconnecting.value) return
+      // 对端异常终止（断网、进程退出等）且非用户主动挂断时，
+      // 控制端用最近凭据自动重邀恢复会话；对端用户主动结束（user-ended）不再重连。
+      if (
+        role.value === 'controller' &&
+        state.value === 'connected' &&
+        message.payload.reason !== 'user-ended' &&
+        message.payload.reason !== 'user-disconnect' &&
+        lastConnectContext &&
+        reconnectAttempts < RECONNECT_MAX_ATTEMPTS
+      ) {
+        void startRecovery()
+        return
+      }
       reset()
     })
 
@@ -950,11 +1149,34 @@ export const useSessionStore = defineStore('session', () => {
     })
 
     signaling.on('error', (message) => {
+      // 会话已被服务端终结时，邀请超时补发的 session-cancel 会收到「会话不存在」；
+      // 不让它覆盖更具体的「对方未响应」提示。
+      if (timeoutCancelSent && message.payload.code === ErrorCode.SessionNotFound) return
       error.value = message.payload.message
       // 服务端对邀请/应答的直接拒绝（目标离线、限流、会话不存在等）：
       // 立即复位，避免控制端卡在 inviting、被控端卡在 connecting 拒绝后续连接。
-      if (role.value === 'controller' && state.value === 'inviting') resetWithError()
-      else if (role.value === 'host' && state.value === 'connecting') fail(message.payload.message)
+      if (role.value === 'controller' && state.value === 'inviting') {
+        // 恢复邀请被服务端直接拒绝：中止自动重连并保留本轮具体错误。
+        reconnecting.value = false
+        resetWithError()
+      } else if (role.value === 'host' && state.value === 'connecting') fail(message.payload.message)
+    })
+
+    // 中继模式下断线时画面通路就是信令连接本身，会话已死：立即启动恢复
+    // （内部等待信令重连上线）。P2P 模式媒体不经信令，断连时画面可能仍活，不在此拆除。
+    signaling.onStatusChange((status) => {
+      if (status !== 'disconnected') return
+      // 本机信令断开时服务端已终结本设备的会话：被控端确认弹窗必须同步关闭，
+      // 否则重连后点击「允许」会应答已死会话，服务端将回「会话不存在」。
+      if (incoming.value) {
+        incoming.value = null
+        error.value = t('store.signalingNotConnected')
+        return
+      }
+      if (role.value !== 'controller' || state.value !== 'connected') return
+      if (connectionMode.value !== 'relay') return
+      if (!lastConnectContext || reconnectAttempts >= RECONNECT_MAX_ATTEMPTS) return
+      void startRecovery()
     })
   }
 
@@ -1025,6 +1247,7 @@ export const useSessionStore = defineStore('session', () => {
     remoteDevice.value = device
     state.value = 'inviting'
     error.value = null
+    timeoutCancelSent = false
 
     signaling.send('session-invite', {
       sessionId: nextSessionId,
@@ -1043,6 +1266,8 @@ export const useSessionStore = defineStore('session', () => {
       if (state.value !== 'inviting' || role.value !== 'controller') return
       cancelInviteTimeout()
     }, INVITE_RESPONSE_TIMEOUT)
+    // 记住本次设备与凭据：断线自动重连复用（新 sessionId、新证明）。
+    lastConnectContext = { device, credential }
     return true
   }
 
@@ -1059,6 +1284,10 @@ export const useSessionStore = defineStore('session', () => {
     }
 
     attachHandlers()
+    // accept 是否已发出：采集失败时尚未应答，须立即 session-reject 让
+    // 控制端快速失败；旧实现只走 fail()，sessionId 未赋值时连 session-end
+    // 都发不出，控制端要苦等 30 秒邀请超时才提示「对方未响应」。
+    let accepted = false
     try {
       const settings = useSettingsStore()
       // 与屏幕捕获并行预取 TURN 临时凭据，不额外增加建连延迟。
@@ -1099,6 +1328,7 @@ export const useSessionStore = defineStore('session', () => {
         peer = createPeer(request.sessionId, capture.stream)
       }
       signaling.send('session-accept', { sessionId: request.sessionId })
+      accepted = true
       await ensureCrypto()
       // 控制端在 offer 前消失或 WebRTC 建不起来时，被控端不能永久停在
       // connecting（会拒绝之后所有连接）；超时后释放捕获并复位。
@@ -1110,6 +1340,9 @@ export const useSessionStore = defineStore('session', () => {
       }, HOST_CONNECT_TIMEOUT)
     } catch (caught) {
       incoming.value = null
+      if (!accepted && signaling.isConnected) {
+        signaling.send('session-reject', { sessionId: request.sessionId, reason: 'reject-host-unavailable' })
+      }
       fail(caught instanceof Error ? caught.message : t('store.captureFailed'))
     }
   }
@@ -1129,18 +1362,299 @@ export const useSessionStore = defineStore('session', () => {
   function cancelInviteTimeout(): void {
     error.value = t('store.inviteTimeout')
     if (sessionId.value && signaling.isConnected) {
+      timeoutCancelSent = true
       signaling.send('session-cancel', { sessionId: sessionId.value })
     }
     resetWithError()
+  }
+
+  /**
+   * 断线自动恢复会话：对端断网/进程退出会由信令服务端终结会话，
+   * 控制端用最近一次连接发起的设备与凭据重新邀请（新 sessionId、新 HMAC 证明）。
+   * 无人值守/已记住设备的被控端自动接受；配对设备的被控端需在其界面重新确认。
+   * 每轮先等信令重连上线（ws 自带指数退避重连），再等邀请应答；
+   * hangup() 可随时中止；轮数用尽后放弃并提示手动重试。
+   */
+  async function startRecovery(): Promise<void> {
+    if (role.value !== 'controller' || state.value !== 'connected') return
+    if (!lastConnectContext || reconnectAttempts >= RECONNECT_MAX_ATTEMPTS) return
+    reconnectAttempts += 1
+    reconnecting.value = true
+    reset()
+    error.value = null
+    const linkDeadline = Date.now() + 15_000
+    while (!signaling.isConnected && reconnecting.value && Date.now() < linkDeadline) {
+      await new Promise<void>((resolve) => window.setTimeout(resolve, 500))
+    }
+    if (!reconnecting.value) return
+    if (!signaling.isConnected) {
+      giveUpRecovery()
+      return
+    }
+    const ok = await invite(lastConnectContext.device, lastConnectContext.credential)
+    if (!reconnecting.value) return
+    if (!ok) {
+      giveUpRecovery()
+      return
+    }
+    const acceptDeadline = Date.now() + 15_000
+    while (reconnecting.value && state.value !== 'connected' && Date.now() < acceptDeadline) {
+      await new Promise<void>((resolve) => window.setTimeout(resolve, 300))
+    }
+    if (!reconnecting.value || state.value === 'connected') return
+    // 邀请已发出但限时内未应答/未建连：通知服务端清理会话并关闭被控端确认弹窗。
+    // 否则被控端弹窗悬挂，用户稍后点「允许」时会被控端卡在 connecting 等待不会到来的 offer。
+    if (sessionId.value && signaling.isConnected) {
+      signaling.send('session-cancel', { sessionId: sessionId.value })
+    }
+    giveUpRecovery()
+  }
+
+  function giveUpRecovery(): void {
+    reconnecting.value = false
+    reset()
+    error.value = t('store.reconnectFailed')
   }
 
   function sendInput(event: InputEvent): void {
     sendData({ kind: 'input', event })
   }
 
-  async function sendFile(file: File): Promise<void> {
+  /** 请求被控端发送 Ctrl+Alt+Del（登录界面/锁屏/无密码入口）。 */
+  function sendSas(): boolean {
+    return sendData({ kind: 'sas' })
+  }
+
+  // ---- 会话聊天 ----
+  /** 会话内聊天记录：只保存在内存，会话结束即清空。 */
+  const chatMessages = ref<Array<{ from: 'controller' | 'host'; text: string; at: number }>>([])
+
+  /** 发送一条聊天消息；空消息或超过 2000 字拒绝。 */
+  function sendChat(text: string): boolean {
+    const trimmed = text.trim()
+    if (!trimmed || trimmed.length > 2_000) return false
+    const at = Date.now()
+    if (!sendData({ kind: 'chat', text: trimmed, at })) return false
+    chatMessages.value.push({ from: role.value === 'controller' ? 'controller' : 'host', text: trimmed, at })
+    return true
+  }
+
+  // ---- 会话中切换显示器（对标 UU「会话中切屏」） ----
+  /** 控制端缓存的被控端显示器列表；每次打开面板重新请求。 */
+  const hostDisplays = ref<Array<{ id: string; name: string; displayId?: string; width: number; height: number }>>([])
+
+  /** 控制端请求被控端回报显示器列表（先清空旧列表显示加载态）。 */
+  function requestHostDisplays(): void {
+    if (role.value !== 'controller') return
+    hostDisplays.value = []
+    sendData({ kind: 'display-list-request' })
+  }
+
+  /** 控制端选定显示器后请求被控端切换采集源。 */
+  function selectHostDisplay(sourceId: string): void {
+    if (role.value !== 'controller') return
+    sendData({ kind: 'display-select', sourceId })
+  }
+
+  /** 控制端发送远程电源指令（锁定/关机/重启）；通道未就绪时返回 false。 */
+  function sendRemotePower(action: RemotePowerAction): boolean {
+    if (role.value !== 'controller') return false
+    return sendData({ kind: 'remote-power', action })
+  }
+
+  /**
+   * 被控端切换采集显示器：先在新屏幕起采集，成功后才停旧采集并热换轨道，
+   * 新采集失败时保持原屏幕不变，会话不会黑屏。
+   */
+  async function switchCaptureSource(sourceId: string): Promise<void> {
+    if (role.value !== 'host' || !sessionId.value) return
+    const settings = useSettingsStore()
+    let next: CaptureSession
     try {
-      await fileTransfers.sendFile(file)
+      next = await captureService.startCapture(sourceId, {
+        withAudio: settings.captureAudio,
+        maxFrameRate: settings.captureMaxFrameRate,
+      })
+    } catch {
+      error.value = t('store.displaySwitchFailed')
+      return
+    }
+    const previous = capture
+    capture = next
+    localStream.value = next.stream
+    audioCaptured.value = next.audioCaptured
+    void next.applyTargets(qualityTargets.value)
+    previous?.stop()
+    if (peer) await peer.replaceTracks(next.stream)
+    // 中继模式的画面/声音来自本地采集流，需要整体重启发送侧。
+    if (connectionMode.value === 'relay') {
+      relayCapture?.stop()
+      relayCapture = null
+      relayAudioSender?.stop()
+      relayAudioSender = null
+      void startRelayCapture()
+      startRelayAudio()
+    }
+    // 隐私屏跟随新的共享屏幕，避免遮错显示器。
+    if (settings.privacyScreen && window.orangedesk.privacy) {
+      const sources = await captureService.getSources()
+      const selected = sources.find((source) => source.id === sourceId)
+      void window.orangedesk.privacy.set(true, {
+        statusText: t('store.sessionActiveStatus', { name: remoteDevice.value?.name ?? t('common.unknownDevice') }),
+        capturedDisplayId: selected?.displayId ?? '',
+        mode: settings.privacyMode,
+        ...(settings.privacyImage ? { imagePath: settings.privacyImage } : {}),
+      })
+    }
+  }
+
+  // ---- 远程文件管理（控制端浏览 + 被控端下载代发） ----
+  /** 控制端浏览状态：当前目录、条目、上级与加载/错误标记。 */
+  const remoteFsPath = ref('')
+  const remoteFsEntries = ref<FsEntry[]>([])
+  const remoteFsParent = ref<string | undefined>(undefined)
+  const remoteFsLoading = ref(false)
+  const remoteFsTruncated = ref(false)
+  const remoteFsError = ref('')
+  /** 文件夹下载的截断等一次性提示，显示数秒后由界面清除。 */
+  const fsNotice = ref('')
+  /** 只接受最近一次目录请求的回执，避免过期响应覆盖新目录。 */
+  let pendingFsListRequestId = ''
+  let fsRequestSeq = 0
+  /** 目录请求超时计时器：旧版本被控端不认识 fs-list 时不会有任何回应。 */
+  let fsListTimer: number | null = null
+
+  /** 请被控端列出目录；path 为空串表示驱动器/文件系统根。 */
+  function browseRemoteFs(path: string): void {
+    if (role.value !== 'controller') return
+    remoteFsError.value = ''
+    const requestId = `fs-${(fsRequestSeq += 1)}`
+    if (!sendData({ kind: 'fs-list', requestId, path })) return
+    pendingFsListRequestId = requestId
+    remoteFsLoading.value = true
+    if (fsListTimer !== null) window.clearTimeout(fsListTimer)
+    fsListTimer = window.setTimeout(() => {
+      fsListTimer = null
+      if (pendingFsListRequestId !== requestId || !remoteFsLoading.value) return
+      pendingFsListRequestId = ''
+      remoteFsLoading.value = false
+      remoteFsError.value = 'timeout'
+    }, 10_000)
+  }
+
+  /** 请被控端把指定文件经文件传输通道发回本机（下载）。 */
+  function downloadRemoteFile(path: string): void {
+    if (role.value !== 'controller') return
+    remoteFsError.value = ''
+    sendData({ kind: 'fs-read', requestId: `fsd-${(fsRequestSeq += 1)}`, path })
+  }
+
+  function handleFsListResult(message: Extract<DataChannelMessage, { kind: 'fs-list-result' }>): void {
+    if (message.requestId !== pendingFsListRequestId) return
+    pendingFsListRequestId = ''
+    if (fsListTimer !== null) {
+      window.clearTimeout(fsListTimer)
+      fsListTimer = null
+    }
+    remoteFsLoading.value = false
+    if (!message.ok) {
+      remoteFsError.value = message.error ?? 'io'
+      return
+    }
+    remoteFsPath.value = message.path ?? ''
+    remoteFsParent.value = message.parent
+    remoteFsEntries.value = message.entries ?? []
+    remoteFsTruncated.value = message.truncated === true
+  }
+
+  function handleFsReadResult(message: Extract<DataChannelMessage, { kind: 'fs-read-result' }>): void {
+    if (!message.ok) {
+      remoteFsError.value = message.error ?? 'io'
+      return
+    }
+    if (message.truncated && message.fileCount !== undefined) {
+      fsNotice.value = t('session.fsFolderTruncated', { count: message.fileCount })
+    }
+  }
+
+  /** 被控端：把本机磁盘文件发回控制端；先应答能否开始，再走文件传输通道。 */
+  async function serveFsRead(requestId: string, path: string): Promise<void> {
+    const stat = await window.orangedesk.remoteFs.stat(path)
+    if (!stat.ok || stat.isDir === true || stat.name === undefined || stat.size === undefined) {
+      sendData({ kind: 'fs-read-result', requestId, ok: false, error: stat.error ?? 'not-file' })
+      return
+    }
+    sendData({ kind: 'fs-read-result', requestId, ok: true, name: stat.name, size: stat.size })
+    try {
+      await fileTransfers.sendFromSource(
+        createDiskFileSource(path, stat.size, (chunkPath, offset, length) =>
+          window.orangedesk.remoteFs.readChunk(chunkPath, offset, length),
+        ),
+        stat.name,
+      )
+      window.orangedesk.audit.record('file-sent', stat.name, `${stat.size} 字节（远程文件下载）`)
+    } catch (caught) {
+      error.value = caught instanceof Error ? caught.message : t('store.transferFailed')
+    }
+  }
+
+  /** 控制端：请求被控端把整个目录发回（文件夹下载）。 */
+  function downloadRemoteFolder(path: string): void {
+    if (role.value !== 'controller') return
+    const requestId = `fsd-${(fsRequestSeq += 1)}`
+    sendData({ kind: 'fs-read-dir', requestId, path })
+  }
+
+  /** 被控端：遍历目录后逐文件发回，relPath 保留目录结构；单文件失败跳过不中断。 */
+  async function serveFsReadDir(requestId: string, path: string): Promise<void> {
+    const result = await window.orangedesk.remoteFs.walk(path)
+    if (!result.ok || !result.files) {
+      sendData({ kind: 'fs-read-result', requestId, ok: false, error: result.error ?? 'io' })
+      return
+    }
+    const totalSize = result.files.reduce((sum, file) => sum + file.size, 0)
+    sendData({
+      kind: 'fs-read-result',
+      requestId,
+      ok: true,
+      name: path.replace(/[\\/]+$/, '').split(/[\\/]/).pop() ?? path,
+      size: totalSize,
+      fileCount: result.files.length,
+      ...(result.truncated ? { truncated: true } : {}),
+    })
+    let failed = 0
+    for (const file of result.files) {
+      try {
+        await fileTransfers.sendFromSource(
+          createDiskFileSource(file.absPath, file.size, (chunkPath, offset, length) =>
+            window.orangedesk.remoteFs.readChunk(chunkPath, offset, length),
+          ),
+          file.relPath,
+          'application/octet-stream',
+          undefined,
+          file.relPath,
+        )
+      } catch {
+        failed += 1
+      }
+    }
+    window.orangedesk.audit.record(
+      'file-sent',
+      `${result.files.length} 个文件`,
+      `${totalSize} 字节（文件夹下载${result.truncated ? '，已截断' : ''}${failed > 0 ? `，${failed} 个失败` : ''}）`,
+    )
+    if (failed > 0) error.value = t('store.fsFolderPartialFail', { count: failed })
+  }
+
+  /** 发送文件到被控端；targetDir 为远程文件管理「上传到此处」的目标目录。 */
+  async function sendFile(file: File, options?: { targetDir?: string }): Promise<void> {
+    try {
+      await fileTransfers.sendFile(file, options)
+      window.orangedesk.audit.record(
+        'file-sent',
+        file.name,
+        options?.targetDir ? `${file.size} 字节 → ${options.targetDir}` : `${file.size} 字节`,
+      )
     } catch (caught) {
       error.value = caught instanceof Error ? caught.message : t('store.transferFailed')
     }
@@ -1174,9 +1688,12 @@ export const useSessionStore = defineStore('session', () => {
   }
 
   function hangup(): void {
+    // user-ended：对端的自动重连逻辑不因此再恢复会话；本机侧同时中止恢复流程。
+    reconnecting.value = false
+    lastConnectContext = null
     relay?.stop()
     if (sessionId.value && signaling.isConnected) {
-      signaling.send('session-end', { sessionId: sessionId.value })
+      signaling.send('session-end', { sessionId: sessionId.value, reason: 'user-ended' })
     }
     reset()
   }
@@ -1194,6 +1711,7 @@ export const useSessionStore = defineStore('session', () => {
     remoteDevice,
     incoming,
     error,
+    reconnecting,
     remoteStream,
     localStream,
     relayFrameUrl,
@@ -1201,6 +1719,8 @@ export const useSessionStore = defineStore('session', () => {
     quality,
     qualityTargets,
     qualityLevel,
+    qualityProfile,
+    setQualityProfile,
     securityCode,
     encrypted,
     upgrading,
@@ -1212,7 +1732,24 @@ export const useSessionStore = defineStore('session', () => {
     acceptInvite,
     rejectInvite,
     sendInput,
+    sendSas,
     sendFile,
+    remoteFsPath,
+    remoteFsEntries,
+    remoteFsParent,
+    remoteFsLoading,
+    remoteFsTruncated,
+    remoteFsError,
+    browseRemoteFs,
+    downloadRemoteFile,
+    downloadRemoteFolder,
+    fsNotice,
+    chatMessages,
+    sendChat,
+    hostDisplays,
+    requestHostDisplays,
+    selectHostDisplay,
+    sendRemotePower,
     pauseTransfer,
     cancelTransfer,
     resumeTransfer,

@@ -2,6 +2,7 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import { createServer as createSecureServer, type Server as SecureServer } from 'node:https'
 import { readFileSync } from 'node:fs'
 import { createHmac } from 'node:crypto'
+import { extname, resolve, sep } from 'node:path'
 import { WebSocket, WebSocketServer } from 'ws'
 import {
   createMessage,
@@ -28,12 +29,37 @@ import type { ServerConfig } from '../config.js'
 import { DeviceRegistry } from '../registry/device-registry.js'
 import { SessionManager } from '../session/session-manager.js'
 
+/** 日志时间戳（本地时间 HH:MM:SS.mmm），用于关联连接问题的发生顺序。 */
+function logTs(): string {
+  const now = new Date()
+  const pad = (value: number, width: number) => String(value).padStart(width, '0')
+  return `${pad(now.getHours(), 2)}:${pad(now.getMinutes(), 2)}:${pad(now.getSeconds(), 2)}.${pad(now.getMilliseconds(), 3)}`
+}
+
+/** 需要逐条追踪的消息类型：会话生命周期、协商、中继控制。
+ * 排除 ping/pong/relay-data/relay-frame/hello/wol 等高频类型，避免日志刷屏。 */
+const TRACE_MESSAGE_TYPES = new Set<string>([
+  'session-invite',
+  'session-accept',
+  'session-reject',
+  'session-cancel',
+  'session-end',
+  'signal-offer',
+  'signal-answer',
+  'signal-ice',
+  'session-key',
+  'path-upgrade',
+  'relay-start',
+  'relay-stop',
+])
+
 const PLATFORMS: readonly Platform[] = ['windows', 'macos', 'linux', 'harmonyos', 'unknown']
 
 interface ClientState {
   socket: WebSocket
   deviceId: string | null
   groupId: string
+  remoteAddress: string
   helloTimer: NodeJS.Timeout
   messageTimes: number[]
   lastRateWarnAt: number
@@ -70,6 +96,10 @@ function parseDeviceInfo(value: unknown): DeviceInfo | null {
       clipboard: capabilities.clipboard,
       ...(typeof capabilities.unattended === 'boolean'
         ? { unattended: capabilities.unattended }
+        : {}),
+      ...(typeof capabilities.service === 'boolean' ? { service: capabilities.service } : {}),
+      ...(typeof capabilities.secureDesktop === 'boolean'
+        ? { secureDesktop: capabilities.secureDesktop }
         : {}),
     },
     // 唤醒 MAC 可选：非法值直接忽略，不使整条设备信息失效。
@@ -110,6 +140,10 @@ export class SignalingServer {
         this.handleTurnCredentials(request, response)
         return
       }
+      if (this.config.webDir) {
+        this.handleWebStatic(request, response)
+        return
+      }
       response.writeHead(404)
       response.end()
     }
@@ -127,6 +161,70 @@ export class SignalingServer {
     // ws 默认 maxPayload 100 MiB 会截断放宽后的大剪贴板/文件消息（128MB 级 sealed 信封），
     // 显式提高到 256 MiB；发送端渲染层与限流队列共同约束实际用量。
     this.wss = new WebSocketServer({ server: this.httpServer, maxPayload: 256 * 1024 * 1024 })
+  }
+
+  /**
+  /** 网页控制端静态文件的 Content-Type 表；未知后缀按二进制下载。 */
+  private static readonly webContentTypes: Record<string, string> = {
+    '.html': 'text/html; charset=utf-8',
+    '.js': 'text/javascript; charset=utf-8',
+    '.css': 'text/css; charset=utf-8',
+    '.json': 'application/json',
+    '.webmanifest': 'application/manifest+json',
+    '.png': 'image/png',
+    '.svg': 'image/svg+xml',
+    '.ico': 'image/x-icon',
+    '.woff2': 'font/woff2',
+  }
+
+  /**
+   * 网页控制端静态托管：配置了 webDir 时把 packages/web/dist 直接服务在信令端口上，
+   * 手机打开 http://服务地址:端口 即可使用。只读、防路径穿越、不列目录。
+   */
+  private handleWebStatic(request: IncomingMessage, response: ServerResponse): void {
+    const method = request.method ?? 'GET'
+    if (method !== 'GET' && method !== 'HEAD') {
+      response.writeHead(405, { allow: 'GET, HEAD' })
+      response.end()
+      return
+    }
+    const webRoot = this.config.webDir as string
+    let pathname: string
+    try {
+      pathname = decodeURIComponent(new URL(request.url ?? '/', 'http://localhost').pathname)
+    } catch {
+      response.writeHead(400)
+      response.end()
+      return
+    }
+    if (pathname.includes('\0')) {
+      response.writeHead(400)
+      response.end()
+      return
+    }
+    if (pathname === '/') pathname = '/index.html'
+    const filePath = resolve(webRoot, `.${pathname}`)
+    // 路径穿越防护：解析结果必须仍位于网页目录内。
+    if (filePath !== webRoot && !filePath.startsWith(webRoot.endsWith(sep) ? webRoot : webRoot + sep)) {
+      response.writeHead(403)
+      response.end()
+      return
+    }
+    let content: Buffer
+    try {
+      content = readFileSync(filePath)
+    } catch {
+      response.writeHead(404)
+      response.end()
+      return
+    }
+    response.writeHead(200, {
+      'content-type':
+        SignalingServer.webContentTypes[extname(filePath).toLowerCase()] ?? 'application/octet-stream',
+      // 单文件产物无内容哈希，一律协商缓存，更新后刷新即生效。
+      'cache-control': 'no-cache',
+    })
+    response.end(method === 'HEAD' ? undefined : content)
   }
 
   /**
@@ -183,7 +281,7 @@ export class SignalingServer {
       this.httpServer.listen(this.config.port, this.config.host, () => {
         this.httpServer.off('error', reject)
         console.log(
-          `[orangedesk] 信令服务已启动 ${this.config.tlsCert && this.config.tlsKey ? 'wss' : 'ws'}://${this.config.host}:${this.config.port}`,
+            `[${logTs()}][orangedesk] 信令服务已启动 ${this.config.tlsCert && this.config.tlsKey ? 'wss' : 'ws'}://${this.config.host}:${this.config.port}`,
         )
         resolve()
       })
@@ -208,6 +306,9 @@ export class SignalingServer {
       socket,
       deviceId: null,
       groupId: DEFAULT_GROUP_ID,
+      remoteAddress:
+        (socket as unknown as { _socket?: { remoteAddress?: string } })._socket?.remoteAddress ??
+        'unknown',
       messageTimes: [],
       lastRateWarnAt: 0,
       helloTimer: setTimeout(() => {
@@ -215,11 +316,12 @@ export class SignalingServer {
       }, this.config.helloTimeout),
     }
     this.clients.set(socket, state)
+    console.log(`[${logTs()}][orangedesk] 新连接：remote=${state.remoteAddress}`)
 
     socket.on('message', (raw) => this.handleMessage(state, raw.toString()))
-    socket.on('close', () => this.handleDisconnect(state))
+    socket.on('close', (code, reason) => this.handleDisconnect(state, code, reason?.toString()))
     socket.on('error', (error) => {
-      console.warn('[orangedesk] 连接异常：', error.message)
+      console.warn(`[${logTs()}][orangedesk] 连接异常：`, error.message)
     })
   }
 
@@ -230,6 +332,23 @@ export class SignalingServer {
     if (!message) {
       this.sendError(state, ErrorCode.BadRequest, '消息格式不合法或协议版本不匹配')
       return
+    }
+
+    // 逐消息追踪：会话/协商/中继控制类消息逐条记录，用于排查「会话不存在」类问题。
+    if (TRACE_MESSAGE_TYPES.has(message.type)) {
+      const payload = message.payload
+      let detail = ''
+      if (payload && typeof payload === 'object') {
+        const record = payload as unknown as Record<string, unknown>
+        const sessionId = typeof record.sessionId === 'string' ? record.sessionId : ''
+        const hostId = typeof record.hostId === 'string' ? record.hostId : ''
+        detail = [sessionId ? `session=${sessionId}` : '', hostId ? `target=${hostId}` : '']
+          .filter((item) => item !== '')
+          .join(' ')
+      }
+      console.log(
+        `[${logTs()}][orangedesk] ← ${message.type} device=${state.deviceId ?? '未注册'}${detail ? ` ${detail}` : ''}`,
+      )
     }
 
     if (message.type !== 'hello') {
@@ -288,7 +407,7 @@ export class SignalingServer {
         this.handleWolStatus(state, message)
         break
       case 'error':
-        console.warn('[orangedesk] 客户端错误：', message.payload.message)
+        console.warn(`[${logTs()}][orangedesk] 客户端错误：`, message.payload.message)
         break
       default:
         this.sendError(
@@ -363,6 +482,9 @@ export class SignalingServer {
     state.deviceId = info.id
     state.groupId = groupId
     this.devices.register(info, state.socket, groupId)
+    console.log(
+      `[${logTs()}][orangedesk] 设备注册：${info.id}（${info.name}）remote=${state.remoteAddress}`,
+    )
 
     this.send(
       state.socket,
@@ -428,6 +550,9 @@ export class SignalingServer {
       return
     }
 
+    console.log(
+      `[${logTs()}][orangedesk] 会话邀请：${payload.controllerId} → ${payload.hostId} session=${session.id} mode=${mode}`,
+    )
     this.send(target.socket, { ...message, from: this.requireDeviceId(state) })
   }
 
@@ -438,15 +563,25 @@ export class SignalingServer {
   ): void {
     const session = this.sessions.get(message.payload.sessionId)
     if (!session || !this.sessions.isParticipant(session.id, state.deviceId!)) {
+      console.warn(
+        `[${logTs()}][orangedesk] 会话应答失败：session=${message.payload.sessionId} device=${state.deviceId} reason=${session ? 'not-participant' : 'missing'}`,
+      )
       this.sendError(state, ErrorCode.SessionNotFound, '会话不存在', message.id)
       return
     }
 
+    console.log(
+      `[${logTs()}][orangedesk] 会话应答：session=${session.id} device=${state.deviceId} state=${nextState}`,
+    )
     this.sessions.setState(session.id, nextState)
     const targetId =
       session.hostId === state.deviceId ? session.controllerId : session.hostId
     const target = this.devices.getEntry(targetId)
     if (target) this.send(target.socket, { ...message, from: this.requireDeviceId(state) })
+    else
+      console.warn(
+        `[${logTs()}][orangedesk] 会话应答未送达（目标未注册）：session=${session.id} target=${targetId}`,
+      )
   }
 
   private handleSessionEnd(
@@ -455,10 +590,16 @@ export class SignalingServer {
   ): void {
     const session = this.sessions.get(message.payload.sessionId)
     if (!session || !this.sessions.isParticipant(session.id, state.deviceId!)) {
+      console.warn(
+        `[${logTs()}][orangedesk] 会话结束失败：type=${message.type} session=${message.payload.sessionId} device=${state.deviceId} reason=${session ? 'not-participant' : 'missing'}`,
+      )
       this.sendError(state, ErrorCode.SessionNotFound, '会话不存在', message.id)
       return
     }
 
+    console.log(
+      `[${logTs()}][orangedesk] 会话结束：type=${message.type} session=${session.id} device=${state.deviceId}`,
+    )
     const targetId = session.hostId === state.deviceId ? session.controllerId : session.hostId
     this.sessions.end(session.id)
     const target = this.devices.getEntry(targetId)
@@ -650,22 +791,45 @@ export class SignalingServer {
     )
   }
 
-  private handleDisconnect(state: ClientState): void {
+  private handleDisconnect(state: ClientState, closeCode?: number, closeReason?: string): void {
     clearTimeout(state.helloTimer)
     this.clients.delete(state.socket)
-    if (!state.deviceId) return
+    // 关闭码含义：1000/1005 正常关闭；1006 异常断开（网络中断/进程退出）；
+    // 4001 被同标识新连接顶替；4002 心跳超时被服务端清扫；4004 注册超时。
+    const closeInfo =
+      closeCode === undefined ? '' : ` code=${closeCode}${closeReason ? ` reason=${closeReason}` : ''}`
+    if (!state.deviceId) {
+      console.log(`[${logTs()}][orangedesk] 未注册连接关闭：${closeInfo}`)
+      return
+    }
 
     const deviceId = state.deviceId
+    // 同一设备标识的新连接已接管注册时，旧连接的迟到 close 不得再清理：
+    // 否则会误删新连接的设备登记，并终结其刚发起的会话（表现为「会话不存在」）。
+    const entry = this.devices.getEntry(deviceId)
+    if (entry && entry.socket !== state.socket) {
+      console.log(`[${logTs()}][orangedesk] 忽略旧连接迟到关闭：device=${deviceId}${closeInfo}`)
+      return
+    }
+
     const session = this.sessions.getByDevice(deviceId)
     if (session) {
       const targetId = session.hostId === deviceId ? session.controllerId : session.hostId
       const target = this.devices.getEntry(targetId)
       this.sessions.end(session.id)
+      console.log(
+        `[${logTs()}][orangedesk] 会话随设备断线结束：session=${session.id} device=${deviceId}`,
+      )
       if (target) {
-        this.send(target.socket, createMessage('session-end', { sessionId: session.id }, { from: deviceId }))
+        // 带上原因便于对端区分「对方断线」与用户主动结束（两者都不再触发用户侧误报）。
+        this.send(
+          target.socket,
+          createMessage('session-end', { sessionId: session.id, reason: 'peer-disconnected' }, { from: deviceId }),
+        )
       }
     }
 
+    console.log(`[${logTs()}][orangedesk] 设备断线：${deviceId}${closeInfo}`)
     this.devices.unregister(deviceId)
     this.broadcast(
       createMessage('device-update', { deviceId, status: 'offline' }),
@@ -694,6 +858,9 @@ export class SignalingServer {
   }
 
   private sendError(state: ClientState, code: ErrorCode, text: string, requestId?: string): void {
+    console.warn(
+      `[${logTs()}][orangedesk] 错误回执：code=${code} device=${state.deviceId ?? '未注册'} text=${text}${requestId ? ` requestId=${requestId}` : ''}`,
+    )
     this.send(
       state.socket,
       createMessage('error', {
@@ -706,6 +873,7 @@ export class SignalingServer {
 
   private sweep(): void {
     for (const stale of this.devices.sweepStale()) {
+      console.warn(`[${logTs()}][orangedesk] 心跳超时移除设备：${stale.info.id}`)
       this.broadcast(
         createMessage('device-update', { deviceId: stale.info.id, status: 'offline' }),
         undefined,

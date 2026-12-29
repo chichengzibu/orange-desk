@@ -89,6 +89,28 @@ check('electron 版本已钉死', desktopPkg.devDependencies?.electron === '34.5
 const rootPkg = JSON.parse(read('package.json'))
 check('根级 package:* 脚本', ['package:win', 'package:mac', 'package:linux'].every((key) => rootPkg.scripts?.[key]))
 
+// ---- CI/CD 工作流 ----
+check(
+  'CI 工作流在 Windows 上跑全量验证链',
+  existsSync(join(root, '.github/workflows/ci.yml')) &&
+    read('.github/workflows/ci.yml').includes('windows-latest') &&
+    read('.github/workflows/ci.yml').includes('npm run verify'),
+)
+check(
+  '发布工作流按标签构建三平台并上传 Release',
+  existsSync(join(root, '.github/workflows/release.yml')) &&
+    (() => {
+      const release = read('.github/workflows/release.yml')
+      return (
+        release.includes("tags: ['v*']") &&
+        release.includes('package:win') &&
+        release.includes('package:mac') &&
+        release.includes('package:linux') &&
+        release.includes('GH_TOKEN')
+      )
+    })(),
+)
+
 // ---- 打包图标资产 ----
 const ico = readFileSync(join(root, 'packages/desktop/assets/icon.ico'))
 check('ICO 为 7 帧', ico.readUInt16LE(4) === 7)

@@ -1,0 +1,9 @@
+# frp 服务端（仅在有可入公网的机器上运行；没有服务器时用 cloudflared 替代）。
+# 用法：复制为 frps.toml，改 token 后运行 `frps -c frps.toml`。
+# 客户端 frpc 只转发 TCP 7480：WebRTC UDP 打洞不穿透 frp，
+# P2P 失败后自动降级到信令中继，画面与键鼠照常工作。
+bindPort = 7000
+auth.token = "change-me-to-a-long-random-secret"
+
+# 可选：仅允许转发 7480，避免被借作通用代理
+# allowPorts = [{ single = 7480 }]

@@ -1,0 +1,13 @@
+{
+  "name": "@orange-desk/web",
+  "version": "0.4.0",
+  "private": true,
+  "description": "Orange Desk 网页/移动控制端：浏览器内完成发现、配对、P2P 画面与键鼠控制",
+  "license": "MIT",
+  "type": "module",
+  "scripts": {
+    "build": "node ../../scripts/build-web.mjs",
+    "typecheck": "tsc --noEmit -p tsconfig.json"
+  }
+}
+

@@ -165,6 +165,127 @@ check(
 )
 check('builder 发布到 GitHub Releases', read('packages/desktop/electron-builder.yml').includes('provider: github'))
 check(
+  '更新服务支持自定义更新源（镜像/私有服务器）',
+  read('packages/desktop/src/main/services/update-service.ts').includes('setFeedUrl') &&
+    read('packages/desktop/src/main/services/update-service.ts').includes('update-feed.json') &&
+    read('packages/desktop/src/main/services/update-service.ts').includes("provider: 'generic'"),
+)
+check(
+  '更新源 IPC 与 preload 接线',
+  ipcSource.includes('UpdateSetFeed') &&
+    read('packages/desktop/src/preload/index.ts').includes('IpcChannel.UpdateSetFeed'),
+)
+check(
+  '设置页可保存更新源且双语文案齐全',
+  read('packages/desktop/src/renderer/views/SettingsView.vue').includes('saveUpdateFeed') &&
+    read('packages/desktop/src/renderer/i18n/zh-CN.ts').includes('settings.updateFeedLabel') &&
+    read('packages/desktop/src/renderer/i18n/en.ts').includes('settings.updateFeedLabel'),
+)
+check(
+  '会话聊天协议与会话 store 收发接线',
+  read('packages/shared/src/domain/data-channel.ts').includes("kind: 'chat'") &&
+    read('packages/shared/dist/domain/data-channel.d.ts').includes('chat') &&
+    read('packages/desktop/src/renderer/stores/session.ts').includes('sendChat') &&
+    read('packages/desktop/src/renderer/stores/session.ts').includes("case 'chat'") &&
+    read('packages/desktop/src/renderer/stores/session.ts').includes('chatMessages.value = []'),
+)
+check(
+  '会话页聊天面板与双语文案',
+  read('packages/desktop/src/renderer/views/SessionView.vue').includes('chatOpen') &&
+    read('packages/desktop/src/renderer/views/SessionView.vue').includes('onSendChat') &&
+    read('packages/desktop/src/renderer/i18n/zh-CN.ts').includes('session.chatPlaceholder') &&
+    read('packages/desktop/src/renderer/i18n/en.ts').includes('session.chatPlaceholder'),
+)
+check(
+  '远程截图：画面帧经主进程存 PNG 且双语文案齐全',
+  read('packages/desktop/src/renderer/views/SessionView.vue').includes('onScreenshot') &&
+    read('packages/desktop/src/renderer/views/SessionView.vue').includes('window.orangedesk.file.save') &&
+    read('packages/desktop/src/renderer/views/SessionView.vue').includes('session.screenshotSaved') &&
+    read('packages/desktop/src/renderer/i18n/zh-CN.ts').includes('session.screenshot') &&
+    read('packages/desktop/src/renderer/i18n/en.ts').includes('session.screenshot'),
+)
+check(
+  '会话中切屏：协议、轨道热替换与被控端切换逻辑接线',
+  read('packages/shared/src/domain/data-channel.ts').includes("kind: 'display-list-request'") &&
+    read('packages/shared/src/domain/data-channel.ts').includes("kind: 'display-select'") &&
+    read('packages/shared/dist/domain/data-channel.d.ts').includes('display-select') &&
+    read('packages/desktop/src/renderer/services/peer-session.ts').includes('replaceTracks') &&
+    read('packages/desktop/src/renderer/services/peer-session.ts').includes('replaceTrack') &&
+    read('packages/desktop/src/renderer/stores/session.ts').includes('switchCaptureSource') &&
+    read('packages/desktop/src/renderer/stores/session.ts').includes("case 'display-list'") &&
+    read('packages/desktop/src/renderer/views/SessionView.vue').includes('onSelectDisplay') &&
+    read('packages/desktop/src/renderer/i18n/zh-CN.ts').includes('session.switchDisplay') &&
+    read('packages/desktop/src/renderer/i18n/en.ts').includes('session.switchDisplay'),
+)
+check(
+  '设备搜索：按名称/ID/备注过滤且双语文案齐全',
+  read('packages/desktop/src/renderer/views/DeviceListView.vue').includes('searchQuery') &&
+    read('packages/desktop/src/renderer/views/DeviceListView.vue').includes('matchesSearch') &&
+    read('packages/desktop/src/renderer/views/DeviceListView.vue').includes('deviceList.searchNoMatch') &&
+    read('packages/desktop/src/renderer/i18n/zh-CN.ts').includes('deviceList.searchPlaceholder') &&
+    read('packages/desktop/src/renderer/i18n/en.ts').includes('deviceList.searchPlaceholder'),
+)
+check(
+  '设备备注：按设备 ID 本机持久化且两类设备卡片都可编辑',
+  read('packages/desktop/src/renderer/stores/device.ts').includes('orangedesk.deviceNotes') &&
+    read('packages/desktop/src/renderer/stores/device.ts').includes('setDeviceNote') &&
+    read('packages/desktop/src/renderer/components/DeviceCard.vue').includes('setDeviceNote') &&
+    read('packages/desktop/src/renderer/views/DeviceListView.vue').includes('setDeviceNote') &&
+    read('packages/desktop/src/renderer/i18n/zh-CN.ts').includes('deviceList.notePlaceholder') &&
+    read('packages/desktop/src/renderer/i18n/en.ts').includes('deviceList.notePlaceholder'),
+)
+check(
+  '快捷按键面板：组合键按序发送且双语文案齐全',
+  read('packages/desktop/src/renderer/views/SessionView.vue').includes('shortcutPresets') &&
+    read('packages/desktop/src/renderer/views/SessionView.vue').includes('sendShortcut') &&
+    read('packages/desktop/src/renderer/views/SessionView.vue').includes("key: 'Alt', code: 'AltLeft', modifiers: 0") &&
+    read('packages/desktop/src/main/services/windows-input-bridge.ts').includes('meta: VK.Win') &&
+    read('packages/desktop/src/renderer/i18n/zh-CN.ts').includes('session.shortcutAltTab') &&
+    read('packages/desktop/src/renderer/i18n/en.ts').includes('session.shortcutAltTab'),
+)
+check(
+  '文件夹上传：webkitdirectory 选择、按相对路径还原目录且双语文案齐全',
+  read('packages/desktop/src/renderer/views/SessionView.vue').includes('pickFsFolder') &&
+    read('packages/desktop/src/renderer/views/SessionView.vue').includes('webkitdirectory') &&
+    read('packages/desktop/src/renderer/views/SessionView.vue').includes('webkitRelativePath') &&
+    read('packages/desktop/src/renderer/views/SessionView.vue').includes('FS_FOLDER_MAX_FILES') &&
+    read('packages/desktop/src/renderer/views/SessionView.vue').includes('session.fsUploadFolder') &&
+    read('packages/desktop/src/renderer/i18n/zh-CN.ts').includes('session.fsUploadFolder') &&
+    read('packages/desktop/src/renderer/i18n/en.ts').includes('session.fsFolderTruncated'),
+)
+check(
+  '文件夹下载：协议、遍历、逐文件发送与目录按钮接线',
+  read('packages/shared/src/domain/data-channel.ts').includes("kind: 'fs-read-dir'") &&
+    read('packages/shared/dist/domain/data-channel.d.ts').includes('fs-read-dir') &&
+    read('packages/shared/src/ipc.ts').includes('FsWalk') &&
+    read('packages/desktop/src/main/services/remote-fs.ts').includes('async walk') &&
+    read('packages/desktop/src/main/ipc.ts').includes('IpcChannel.FsWalk') &&
+    read('packages/desktop/src/preload/index.ts').includes('walk:') &&
+    read('packages/desktop/src/renderer/stores/session.ts').includes('serveFsReadDir') &&
+    read('packages/desktop/src/renderer/stores/session.ts').includes('downloadRemoteFolder') &&
+    read('packages/desktop/src/renderer/views/SessionView.vue').includes('fsDownloadFolder') &&
+    read('packages/desktop/src/renderer/i18n/zh-CN.ts').includes('session.fsDownloadFolder') &&
+    read('packages/desktop/src/renderer/i18n/en.ts').includes('session.fsDownloadFolder'),
+)
+check(
+  '文件夹下载落盘：relPath 元数据贯通到主进程安全写入',
+  read('packages/shared/src/domain/data-channel.ts').includes('relPath?: string') &&
+    read('packages/desktop/src/renderer/services/file-transfer.ts').includes('relPath') &&
+    read('packages/desktop/src/main/ipc.ts').includes('saveReceivedFileRel') &&
+    read('packages/desktop/src/main/services/file-save.ts').includes('相对路径包含非法段'),
+)
+check(
+  '会话中画质切换：协议、被控端基准覆盖与工具栏下拉接线',
+  read('packages/shared/src/domain/data-channel.ts').includes("kind: 'quality-set'") &&
+    read('packages/shared/dist/domain/data-channel.d.ts').includes('quality-set') &&
+    read('packages/desktop/src/renderer/stores/session.ts').includes('setQualityProfile') &&
+    read('packages/desktop/src/renderer/stores/session.ts').includes('qualityOverride') &&
+    read('packages/desktop/src/renderer/stores/session.ts').includes("case 'quality-set'") &&
+    read('packages/desktop/src/renderer/views/SessionView.vue').includes('quality-select') &&
+    read('packages/desktop/src/renderer/i18n/zh-CN.ts').includes('session.qualityLabel') &&
+    read('packages/desktop/src/renderer/i18n/en.ts').includes('session.qualityLabel'),
+)
+check(
   '设置页含自动更新卡片与双语文案',
   read('packages/desktop/src/renderer/views/SettingsView.vue').includes('settings.sectionUpdate') &&
     read('packages/desktop/src/renderer/i18n/zh-CN.ts').includes('settings.updateDownloaded') &&
@@ -217,6 +338,160 @@ check('FPS 预设 RT 映射鼠标左键射击', applyGamePreset('fps', true)?.bu
 check('套用预设保留手柄开关状态', applyGamePreset('racing', false)?.enabled === false)
 check('未知预设安全返回空', applyGamePreset('__nope__', true) === null)
 check('设置页含预设下拉', read('packages/desktop/src/renderer/views/SettingsView.vue').includes('settings.gamepadPresetLabel'))
+
+// ---- 断开后锁定本机（对标 UU 远程锁定，轮 K 电源通道复用） ----
+const lockSettingsSource = read('packages/desktop/src/renderer/stores/settings.ts')
+check(
+  '设置存储含断开后锁定开关',
+  lockSettingsSource.includes('lockAfterSession') && lockSettingsSource.includes('orangedesk.lockAfterSession'),
+)
+const lockSessionSource = read('packages/desktop/src/renderer/stores/session.ts')
+check(
+  '会话结束按开关锁定本机',
+  /lockAfterSession[\s\S]{0,160}power\.execute\('lock'\)/.test(lockSessionSource),
+)
+check(
+  '设置页含断开后锁定开关',
+  read('packages/desktop/src/renderer/views/SettingsView.vue').includes('settings.lockAfterSession'),
+)
+check(
+  '中英文词典含断开后锁定文案',
+  read('packages/desktop/src/renderer/i18n/zh-CN.ts').includes('settings.lockAfterSessionHint') &&
+    read('packages/desktop/src/renderer/i18n/en.ts').includes('settings.lockAfterSessionHint'),
+)
+
+// ---- 设备页网页控制端二维码（轮 N：手机扫码打开信令服务托管的网页控制端） ----
+check('二维码编码器已实现', existsSync(join(root, 'packages/desktop/src/renderer/services/qr-code.ts')))
+const { encodeQrMatrix } = await import('../packages/desktop/src/renderer/services/qr-code.ts')
+const qrSample = encodeQrMatrix('http://192.168.1.100:7480')
+check(
+  '二维码编码器输出方形模块矩阵',
+  qrSample.length >= 21 && qrSample.length <= 57 && qrSample.length % 4 === 1 &&
+    qrSample.every((row) => row.length === qrSample.length),
+)
+const deviceListSource = read('packages/desktop/src/renderer/views/DeviceListView.vue')
+check(
+  '设备页含二维码入口与弹窗',
+  deviceListSource.includes('openQr') && deviceListSource.includes('deviceList.qrButton') &&
+    deviceListSource.includes('v-if="qrOpen"'),
+)
+check('二维码内容由信令地址设置生成', deviceListSource.includes('settingsStore.signalingUrl'))
+check(
+  '中英文词典含二维码文案',
+  read('packages/desktop/src/renderer/i18n/zh-CN.ts').includes('deviceList.qrButton') &&
+    read('packages/desktop/src/renderer/i18n/en.ts').includes('deviceList.qrButton'),
+)
+
+// ---- 登录前看画面的会话横幅（轮 Q：仅看画面提示，SAS 由服务代发） ----
+const sessionViewSource = read('packages/desktop/src/renderer/views/SessionView.vue')
+check(
+  '会话页含登录前设备仅看画面横幅',
+  sessionViewSource.includes('isPreloginHost') && sessionViewSource.includes('session.preloginTitle'),
+)
+check(
+  '横幅按共享登录前设备谓词判定',
+  sessionViewSource.includes('isPreloginDevice(sessionStore.remoteDevice?.capabilities)') &&
+    read('packages/shared/src/domain/device.ts').includes('export function isPreloginDevice'),
+)
+check(
+  '共享谓词按 service 能力位与 remoteControl=false 判定',
+  /export function isPreloginDevice[\s\S]{0,200}caps\?\.service[\s\S]{0,120}remoteControl === false/.test(
+    read('packages/shared/src/domain/device.ts'),
+  ),
+)
+check(
+  '中英文词典含登录前横幅文案',
+  read('packages/desktop/src/renderer/i18n/zh-CN.ts').includes('session.preloginTitle') &&
+    read('packages/desktop/src/renderer/i18n/en.ts').includes('session.preloginTitle'),
+)
+
+// ---- 登录前设备直连不可达：控制端直接走中继（轮 S：省去 8 秒 P2P 等待） ----
+const sessionStoreSource = read('packages/desktop/src/renderer/stores/session.ts')
+check(
+  '桌面端 session-accept 对登录前目标直接走中继',
+  sessionStoreSource.includes('allowsRelay(preference) && isPreloginDevice(remoteDevice.value?.capabilities)') &&
+    /isPreloginDevice[\s\S]{0,200}activateRelay\(true\)/.test(sessionStoreSource),
+)
+check(
+  '桌面端对登录前目标不调度直连升级',
+  sessionStoreSource.includes('if (!isPreloginDevice(remoteDevice.value?.capabilities)) scheduleUpgrade()'),
+)
+const webControllerSource = read('packages/web/src/controller.ts')
+check(
+  '网页控制端对登录前目标直接走中继且不调度升级',
+  webControllerSource.includes('isPreloginTarget()') &&
+    /if \(!this\.isPreloginTarget\(\)\) this\.scheduleUpgrade\(\)/.test(webControllerSource) &&
+    /isPreloginTarget\(\)[\s\S]{0,200}activateRelay\(true\)/.test(webControllerSource),
+)
+
+// ---- 断线自动恢复（轮 U：对端异常终止后控制端自动重连，用户主动断开不重连） ----
+check(
+  '桌面端手动挂断发送 user-ended 原因并中止自动重连',
+  /function hangup\(\): void \{[\s\S]{0,400}reason: 'user-ended'/.test(sessionStoreSource) &&
+    /function hangup\(\): void \{[\s\S]{0,400}lastConnectContext = null/.test(sessionStoreSource),
+)
+check(
+  '桌面端异常 session-end 触发自动重连且尊重用户主动断开原因',
+  sessionStoreSource.includes("message.payload.reason !== 'user-ended'") &&
+    sessionStoreSource.includes("message.payload.reason !== 'user-disconnect'") &&
+    sessionStoreSource.includes('void startRecovery()'),
+)
+check(
+  '桌面端自动重连有轮数上限、成功归零与放弃提示',
+  sessionStoreSource.includes('RECONNECT_MAX_ATTEMPTS = 3') &&
+    sessionStoreSource.includes('reconnectAttempts = 0') &&
+    sessionStoreSource.includes("error.value = t('store.reconnectFailed')"),
+)
+check(
+  '桌面端中继模式断线立即启动恢复（P2P 媒体不经信令不拆除）',
+  /onStatusChange\([\s\S]{0,500}connectionMode\.value !== 'relay'[\s\S]{0,200}startRecovery/.test(sessionStoreSource),
+)
+check(
+  '网页控制端同构自动重连（记住凭据、轮数上限、双原因守卫）',
+  webControllerSource.includes('RECONNECT_MAX_ATTEMPTS = 3') &&
+    webControllerSource.includes('this.lastConnect = { host, credential }') &&
+    webControllerSource.includes("message.payload.reason !== 'user-disconnect'") &&
+    webControllerSource.includes("message.payload.reason !== 'user-ended'") &&
+    webControllerSource.includes('this.giveUpRecovery()'),
+)
+check(
+  '会话页含断线自动重连横幅',
+  sessionViewSource.includes('sessionStore.reconnecting') && sessionViewSource.includes("t('store.reconnecting')"),
+)
+check(
+  '中英文词典含断线重连文案',
+  read('packages/desktop/src/renderer/i18n/zh-CN.ts').includes('store.reconnecting') &&
+    read('packages/desktop/src/renderer/i18n/zh-CN.ts').includes('store.reconnectFailed') &&
+    read('packages/desktop/src/renderer/i18n/en.ts').includes('store.reconnecting') &&
+    read('packages/desktop/src/renderer/i18n/en.ts').includes('store.reconnectFailed'),
+)
+
+// ---- 恢复链路稳健性加固（轮 V：被拒快速失败 + 放弃时清理被控端弹窗） ----
+check(
+  '桌面端被明确拒绝/取消/服务端错误时中止自动重连并保留本轮原因',
+  /signaling\.on\('session-reject'[\s\S]{0,240}reconnecting\.value = false/.test(sessionStoreSource) &&
+    /signaling\.on\('session-cancel'[\s\S]{0,240}reconnecting\.value = false/.test(sessionStoreSource) &&
+    /state\.value === 'inviting'\) \{[\s\S]{0,160}reconnecting\.value = false/.test(sessionStoreSource),
+)
+check(
+  '桌面端确定性失败（fail）中止自动重连并保留本轮原因',
+  /function fail\(message: string\): void \{[\s\S]{0,300}reconnecting\.value = false/.test(sessionStoreSource),
+)
+check(
+  '桌面端恢复放弃后发 session-cancel 清理会话并关闭被控端弹窗',
+  /session-cancel[\s\S]{0,120}giveUpRecovery\(\)/.test(sessionStoreSource),
+)
+check(
+  '网页控制端确定性失败与服务端错误时中止自动重连并保留本轮原因',
+  /private fail\(message: string\): void \{[\s\S]{0,400}this\.reconnecting = false/.test(webControllerSource) &&
+    /if \(this\.state === 'inviting'\) \{[\s\S]{0,300}this\.reconnecting = false/.test(webControllerSource),
+)
+check(
+  '网页控制端恢复放弃后发 session-cancel 清理会话并关闭被控端弹窗',
+  /this\.signaling\.send\('session-cancel', \{ sessionId: this\.sessionId \}\)[\s\S]{0,80}this\.giveUpRecovery\(\)/.test(
+    webControllerSource,
+  ),
+)
 
 const passed = results.filter((item) => item.passed).length
 console.log(`\n用户需求对齐验证：${passed}/${results.length} 通过`)

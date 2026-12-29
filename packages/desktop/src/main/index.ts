@@ -5,10 +5,14 @@ import type { MenuItemConstructorOptions } from 'electron'
 import { registerIpcHandlers } from './ipc.js'
 import { onLocaleChanged, msg } from './locale.js'
 import { AccessStore } from './services/access-store.js'
+import { AuditLog } from './services/audit-log.js'
 import { AutoLaunchService } from './services/auto-launch.js'
 import { DeviceIdentity } from './services/device-identity.js'
+import { ConsoleSessionService } from './services/console-session.js'
 import { InputInjector } from './services/input-injector.js'
 import { PrivacyCoverService } from './services/privacy-cover.js'
+import { RemoteFsService } from './services/remote-fs.js'
+import { ServiceBridge } from './services/service-bridge.js'
 import { TrustedDeviceStore } from './services/trusted-device-store.js'
 import { UpdateService } from './services/update-service.js'
 import { createMainWindow, getMainWindow, markAppQuitting } from './window.js'
@@ -16,16 +20,27 @@ import { createMainWindow, getMainWindow, markAppQuitting } from './window.js'
 const userDataPath = app.getPath('userData')
 const access = new AccessStore(join(userDataPath, 'access.json'))
 const trusted = new TrustedDeviceStore(join(userDataPath, 'trusted-devices.json'))
+const audit = new AuditLog(join(userDataPath, 'audit.jsonl'))
 const autoLaunch = new AutoLaunchService()
 const privacy = new PrivacyCoverService()
+// 控制台会话实测仅 Windows 有意义；其他平台不注入探测，能力位保持缺省。
+const consoleSession =
+  process.platform === 'win32' ? new ConsoleSessionService() : null
+// 系统服务客户端：仅 Windows 且已安装 OrangeDeskService 时有响应；
+// 未安装时所有请求返回 null，主流程回退本地驱动，不影响启动。
+const service = new ServiceBridge()
 const identity = new DeviceIdentity({
   userDataPath,
   appVersion: app.getVersion(),
   platform: process.platform,
   arch: process.arch,
   isUnattendedEnabled: () => access.isEnabled,
+  ...(consoleSession ? { consoleSession } : {}),
+  // 服务在线时设备上报「服务常驻」能力位；管道不存在时立即报错，不产生等待。
+  serviceOnline: async () => (await service.probe(1_500)) !== null,
 })
 const injector = new InputInjector()
+const remoteFs = new RemoteFsService()
 const updater = new UpdateService()
 
 let tray: Tray | null = null
@@ -120,7 +135,7 @@ if (gotMainInstanceLock) {
     await access.load()
     await trusted.load()
     await injector.initialize()
-    registerIpcHandlers({ identity, injector, access, trusted, autoLaunch, privacy, updater, appVersion: app.getVersion() })
+    registerIpcHandlers({ identity, injector, access, trusted, autoLaunch, privacy, updater, appVersion: app.getVersion(), audit, service, remoteFs })
     createTray()
     // 更新状态变化（发现新版/下载完成）时刷新托盘里的更新入口。
     updater.onStateChanged(() => refreshTray())

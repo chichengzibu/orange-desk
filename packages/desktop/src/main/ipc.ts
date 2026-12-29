@@ -1,22 +1,30 @@
 import { readFileSync, existsSync } from 'node:fs'
-import { basename } from 'node:path'
+import { basename, join } from 'node:path'
+import { execFile } from 'node:child_process'
 import { app, clipboard, desktopCapturer, dialog, ipcMain, nativeImage, screen, shell } from 'electron'
 import {
   IpcChannel,
+  RENDERER_AUDIT_KINDS,
   type AccessProofParts,
+  type AuditEventKind,
   type ClipboardSignature,
   type ClipboardSnapshot,
   type InputEvent,
+  type PowerExecuteResult,
+  type ServiceStatusInfo,
 } from '@orange-desk/shared'
 import type { AccessStore } from './services/access-store.js'
+import type { AuditLog } from './services/audit-log.js'
 import type { DeviceIdentity } from './services/device-identity.js'
 import type { InputInjector } from './services/input-injector.js'
 import type { TrustedDeviceStore } from './services/trusted-device-store.js'
 import type { AutoLaunchService } from './services/auto-launch.js'
 import type { PrivacyCoverService } from './services/privacy-cover.js'
 import type { UpdateService } from './services/update-service.js'
+import type { ServiceBridge } from './services/service-bridge.js'
+import type { RemoteFsService } from './services/remote-fs.js'
 import { getMainWindow } from './window.js'
-import { saveReceivedFile } from './services/file-save.js'
+import { saveReceivedFile, saveReceivedFileRel } from './services/file-save.js'
 import { sendMagicPackets } from './services/wol-sender.js'
 import { msg, setLocaleSetting } from './locale.js'
 
@@ -29,6 +37,9 @@ export interface IpcDependencies {
   privacy: PrivacyCoverService
   updater: UpdateService
   appVersion: string
+  audit: AuditLog
+  service: ServiceBridge
+  remoteFs: RemoteFsService
 }
 
 /** 校验 IPC 入参，避免渲染进程传入畸形对象导致主进程异常。 */
@@ -51,7 +62,20 @@ export function registerIpcHandlers({
   privacy,
   updater,
   appVersion,
+  audit,
+  service,
+  remoteFs,
 }: IpcDependencies): void {
+  /** 统一审计入口：主题与说明截断到安全长度；record 永不 reject，不影响主流程。 */
+  const recordAudit = (kind: AuditEventKind, subject: string, detail?: string): void => {
+    void audit.record({
+      ts: Date.now(),
+      kind,
+      subject: subject.slice(0, 200),
+      ...(detail ? { detail: detail.slice(0, 500) } : {}),
+    })
+  }
+
   ipcMain.handle(IpcChannel.DeviceGetLocal, () => identity.getLocalDevice())
   ipcMain.handle(IpcChannel.DeviceRename, (_event, name: string) => identity.rename(name))
   ipcMain.handle(IpcChannel.DeviceRegenerateCode, () => identity.regeneratePairingCode())
@@ -59,11 +83,14 @@ export function registerIpcHandlers({
   ipcMain.handle(IpcChannel.AccessGetStatus, () => access.getStatus())
   ipcMain.handle(IpcChannel.AccessConfigure, (_event, secret: string) => access.configure(secret))
   ipcMain.handle(IpcChannel.AccessDisable, () => access.disable())
-  ipcMain.handle(IpcChannel.AccessVerify, (_event, request: unknown) => {
+  ipcMain.handle(IpcChannel.AccessVerify, async (_event, request: unknown) => {
     const record = (request && typeof request === 'object' ? request : {}) as Record<string, unknown>
     const proof = typeof record.proof === 'string' ? record.proof : ''
+    const parts = normalizeProofParts(record.parts)
     // 畸形证明同样交给闸门处理，保证失败尝试会计入锁定计数。
-    return access.verify(normalizeProofParts(record.parts), proof)
+    const verdict = await access.verify(parts, proof)
+    recordAudit('access-verify', parts.hostId || 'unknown', verdict)
+    return verdict
   })
 
   // 已记住设备：密钥永不进入渲染层以外的网络路径，只在本机 IPC 内流转。
@@ -111,7 +138,10 @@ export function registerIpcHandlers({
     if (typeof id === 'string') trusted.touch(id)
   })
   ipcMain.handle(IpcChannel.TrustedRemove, (_event, id: unknown) => {
-    if (typeof id === 'string') trusted.remove(id)
+    if (typeof id === 'string') {
+      trusted.remove(id)
+      recordAudit('trusted-removed', id)
+    }
   })
   ipcMain.handle(IpcChannel.TrustedSetWakeMac, (_event, request: unknown) => {
     const record = (request && typeof request === 'object' ? request : {}) as Record<string, unknown>
@@ -126,6 +156,91 @@ export function registerIpcHandlers({
   }))
   ipcMain.on(IpcChannel.InputInject, (_event, inputEvent: InputEvent) => {
     injector.inject(inputEvent)
+  })
+
+  // 锁屏/登录界面/UAC 可控状态：桌面跟随结果与 SAS 可用性，供设置页与会话页展示。
+  ipcMain.handle(IpcChannel.InputDesktopGet, () => injector.desktopStatus)
+  // 重新跟随一次系统输入桌面（锁屏切换、会话建立后调用）；跟随是异步回执，
+  // 等一小段时间再读状态，避免把切换前的旧桌面名回报给设置页。
+  ipcMain.handle(IpcChannel.InputDesktopRefresh, async () => {
+    injector.refreshDesktop()
+    await new Promise((resolve) => setTimeout(resolve, 300))
+    return injector.desktopStatus
+  })
+  // 发送 Ctrl+Alt+Del：返回命令是否已交给输入桥，实际结果以桌面状态回报为准。
+  // 发送 Ctrl+Alt+Del：已安装系统服务时优先由服务代发（可触达登录界面/UAC），
+  // 服务未安装或不可达时回退本地输入桥。返回值统一为 { ok, error? }。
+  ipcMain.handle(IpcChannel.InputSendSas, async () => {
+    const viaService = await service.sendSas()
+    if (viaService) return viaService
+    // 本地桥接等待 SAS-OK/SAS-ERR 回执：普通用户进程被系统拒绝时必须报失败，
+    // 否则控制端会误以为安全界面已弹出，锁屏解锁流程无声失败。
+    const ok = await injector.sendSecureAttentionSequence()
+    return ok ? { ok: true } : { ok: false, error: 'sas-rejected' }
+  })
+
+  // 系统服务状态：未安装时只回 installed:false；已安装时附带版本与控制台用户信息。
+  ipcMain.handle(IpcChannel.ServiceStatus, async (): Promise<ServiceStatusInfo> => {
+    const ping = await service.probe(1_500)
+    if (!ping) return { installed: false }
+    const agent = await service.agentStatus()
+    return {
+      installed: true,
+      version: ping.version,
+      consoleUser: ping.consoleUser || undefined,
+      consoleSessionId: ping.consoleSessionId,
+      ...(agent ? { agentRunning: agent.running } : {}),
+    }
+  })
+
+  // 远程文件管理（第一阶段，只读）：会话中控制端经数据通道请求目录与文件分片，
+  // 由被控端渲染层转发到这里读取本机文件系统；失败一律结构化返回错误代码。
+  ipcMain.handle(IpcChannel.FsList, (_event, path: unknown) =>
+    remoteFs.list(typeof path === 'string' ? path : ''),
+  )
+  ipcMain.handle(IpcChannel.FsReadChunk, async (_event, request: unknown) => {
+    const record = (request && typeof request === 'object' ? request : {}) as Record<string, unknown>
+    const path = typeof record.path === 'string' ? record.path : ''
+    const offset = typeof record.offset === 'number' ? record.offset : Number.NaN
+    const length = typeof record.length === 'number' ? record.length : Number.NaN
+    if (!path) return { ok: false, error: 'invalid-args' }
+    return remoteFs.readChunk(path, offset, length)
+  })
+  ipcMain.handle(IpcChannel.FsStat, (_event, path: unknown) =>
+    remoteFs.stat(typeof path === 'string' ? path : ''),
+  )
+  ipcMain.handle(IpcChannel.FsWalk, (_event, path: unknown) =>
+    remoteFs.walk(typeof path === 'string' ? path : ''),
+  )
+
+  // 远程电源（对标 UU 远程关机/重启/锁定）：被控端渲染层收到控制端的
+  // remote-power 指令后经此通道请求主进程执行；成功即记审计。
+  ipcMain.handle(IpcChannel.PowerExecute, async (_event, action: unknown): Promise<PowerExecuteResult> => {
+    if (action !== 'lock' && action !== 'shutdown' && action !== 'restart') {
+      return { ok: false, error: 'invalid-args' }
+    }
+    if (process.platform !== 'win32') return { ok: false, error: 'unsupported-platform' }
+    // 锁定走 user32 的 LockWorkStation；关机/重启走系统 shutdown 命令，
+    // 等待子进程退出码确认执行结果：旧实现 detached 后立即报 ok，
+    // rundll32 失败（已锁屏/权限不足）时控制端仍收到「已发出」。
+    const command =
+      action === 'lock'
+        ? 'rundll32.exe'
+        : join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'shutdown.exe')
+    const args =
+      action === 'lock'
+        ? ['user32.dll,LockWorkStation']
+        : action === 'shutdown'
+          ? ['/s', '/t', '0']
+          : ['/r', '/t', '0']
+    const executed = await new Promise<boolean>((resolve) => {
+      execFile(command, args, { windowsHide: true, timeout: 5_000 }, (error) => {
+        resolve(!error)
+      })
+    })
+    if (!executed) return { ok: false, error: 'execute-failed' }
+    recordAudit('remote-power', action, '控制端远程电源指令')
+    return { ok: true, action }
   })
 
   ipcMain.handle(IpcChannel.ClipboardRead, async (): Promise<ClipboardSnapshot> => {
@@ -239,7 +354,19 @@ export function registerIpcHandlers({
     if (typeof record.filename !== 'string' || typeof record.base64 !== 'string') {
       throw new Error(msg('ipc.fileSaveRequestInvalid'))
     }
-    return saveReceivedFile(process.env.ORANGE_DOWNLOAD_DIR || app.getPath('downloads'), record.filename, record.base64)
+    // dir 来自远程文件管理的「上传到此处」：控制端已通过会话认证，
+    // 其权限等同于键鼠注入，目录由被控端渲染层决定后随请求下发。
+    const targetDir =
+      typeof record.dir === 'string' && record.dir
+        ? record.dir
+        : process.env.ORANGE_DOWNLOAD_DIR || app.getPath('downloads')
+    // relPath 来自文件夹下载：在保存目录下还原子目录结构，逐段安全收敛。
+    const result =
+      typeof record.relPath === 'string' && record.relPath
+        ? await saveReceivedFileRel(targetDir, record.relPath, record.base64)
+        : await saveReceivedFile(targetDir, record.filename, record.base64)
+    recordAudit('file-received', record.filename, `${result.path}（${result.size} 字节）`)
+    return result
   })
 
   // 远程开机：主进程用 UDP 在局域网内代发魔术包，返回实际送达的广播地址。
@@ -248,10 +375,27 @@ export function registerIpcHandlers({
     if (typeof record.mac !== 'string') return { ok: false, via: [] as string[] }
     try {
       const via = await sendMagicPackets(record.mac)
+      recordAudit('wol-sent', record.mac, via.length > 0 ? via.join(', ') : '未送达')
       return { ok: via.length > 0, via }
     } catch {
+      recordAudit('wol-sent', record.mac, '发送失败')
       return { ok: false, via: [] as string[] }
     }
+  })
+
+  // 审计日志：设置页查询与清空；渲染进程仅允许上报会话与发送类事件，
+  // 其余类型（校验裁决、落盘、开机代发）只由主进程在决策点记录。
+  ipcMain.handle(IpcChannel.AuditList, (_event, limit: unknown) => {
+    const count = typeof limit === 'number' && Number.isFinite(limit) ? Math.floor(limit) : 100
+    return audit.recent(Math.min(500, Math.max(1, count)))
+  })
+  ipcMain.handle(IpcChannel.AuditClear, () => audit.clear())
+  ipcMain.on(IpcChannel.AuditRecord, (_event, request: unknown) => {
+    const record = (request && typeof request === 'object' ? request : {}) as Record<string, unknown>
+    const kind = record.kind as AuditEventKind
+    if (!RENDERER_AUDIT_KINDS.includes(kind)) return
+    if (typeof record.subject !== 'string') return
+    recordAudit(kind, record.subject, typeof record.detail === 'string' ? record.detail : undefined)
   })
 
   ipcMain.handle(IpcChannel.AppGetInfo, () => ({
@@ -375,6 +519,10 @@ export function registerIpcHandlers({
   // 自动更新：初始状态同步 / 手动检查 / 下载完成后重启安装；状态经 UpdateEvent 推送给渲染层。
   ipcMain.handle(IpcChannel.UpdateGet, () => updater.getState())
   ipcMain.handle(IpcChannel.UpdateCheck, () => updater.check())
+  // 自定义更新源：国内镜像/私有服务器目录；空串恢复默认 GitHub Releases。
+  ipcMain.handle(IpcChannel.UpdateSetFeed, (_event, url: unknown) =>
+    updater.setFeedUrl(typeof url === 'string' ? url : ''),
+  )
   ipcMain.handle(IpcChannel.UpdateInstall, () => {
     updater.install()
   })

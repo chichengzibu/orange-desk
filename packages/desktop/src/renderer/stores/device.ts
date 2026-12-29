@@ -12,6 +12,25 @@ import type { ConnectionStatus } from '../services/signaling-client'
 import { t } from '@/i18n'
 import { useSettingsStore } from './settings'
 
+const DEVICE_NOTES_KEY = 'orangedesk.deviceNotes'
+
+/** 读取本机保存的设备备注（设备 ID → 备注文本）；异常时回退为空表。 */
+function readDeviceNotes(): Record<string, string> {
+  try {
+    const raw = localStorage.getItem(DEVICE_NOTES_KEY)
+    if (!raw) return {}
+    const parsed = JSON.parse(raw) as unknown
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return {}
+    const result: Record<string, string> = {}
+    for (const [key, value] of Object.entries(parsed)) {
+      if (typeof value === 'string' && value.trim()) result[key] = value.trim()
+    }
+    return result
+  } catch {
+    return {}
+  }
+}
+
 /** 构造注册消息；配对码只在本地使用，绝不发送。 */
 function helloPayload(local: LocalDevice): HelloPayload {
   const { pairingCode: _pairingCode, ...info } = local
@@ -32,6 +51,8 @@ export const useDeviceStore = defineStore('device', () => {
   const status = ref<ConnectionStatus>('disconnected')
   /** 远程开机结果提示，由 App.vue 渲染，自动消失。 */
   const wakeNotice = ref('')
+  /** 设备备注（对标 UU 设备备注）：按设备 ID 保存在本机，不上传、不同步。 */
+  const deviceNotes = ref<Record<string, string>>(readDeviceNotes())
   let wakeNoticeTimer: number | null = null
   let handlersAttached = false
 
@@ -205,12 +226,27 @@ export const useDeviceStore = defineStore('device', () => {
     return devices.value.find((device) => device.id === id) ?? null
   }
 
+  /** 保存设备备注；空白备注视为删除。 */
+  function setDeviceNote(id: string, note: string): void {
+    const trimmed = note.trim()
+    const next = { ...deviceNotes.value }
+    if (trimmed) next[id] = trimmed
+    else delete next[id]
+    deviceNotes.value = next
+    try {
+      localStorage.setItem(DEVICE_NOTES_KEY, JSON.stringify(next))
+    } catch {
+      // 存储写失败只影响本次会话的备注显示，不打断操作。
+    }
+  }
+
   return {
     local,
     devices,
     trusted,
     status,
     wakeNotice,
+    deviceNotes,
     start,
     loadLocal,
     refreshTrusted,
@@ -218,6 +254,7 @@ export const useDeviceStore = defineStore('device', () => {
     rename,
     regeneratePairingCode,
     findDevice,
+    setDeviceNote,
     canWake,
     requestWake,
   }

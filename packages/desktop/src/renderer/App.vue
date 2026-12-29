@@ -65,6 +65,8 @@ onMounted(() => {
 .dialog {
   width: 420px;
   padding: 26px;
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-lg);
 }
 
 .dialog h2 {
@@ -108,7 +110,7 @@ onMounted(() => {
   border-radius: 10px;
   background: #fff5f5;
   color: var(--danger);
-  box-shadow: var(--shadow);
+  box-shadow: var(--shadow-lg);
 }
 
 .toast button {
@@ -131,6 +133,6 @@ onMounted(() => {
   border-radius: 10px;
   background: var(--surface, #fff);
   color: var(--text);
-  box-shadow: var(--shadow);
+  box-shadow: var(--shadow-lg);
 }
 </style>

@@ -1,6 +1,13 @@
+import { promises as fs } from 'node:fs'
+import { dirname, join } from 'node:path'
 import { BrowserWindow, app } from 'electron'
 import { autoUpdater } from 'electron-updater'
 import { IpcChannel, type UpdateState } from '@orange-desk/shared'
+
+/** 更新源地址合法性：仅接受 http/https 目录（generic provider）。 */
+function isValidFeedUrl(value: string): boolean {
+  return /^https?:\/\/\S+$/.test(value)
+}
 
 /**
  * 自动更新（仅打包后的安装版生效）：
@@ -13,9 +20,46 @@ export class UpdateService {
     phase: 'idle',
     currentVersion: app.getVersion(),
     enabled: app.isPackaged,
+    feedUrl: '',
   }
   private bound = false
   private listeners: Array<(state: UpdateState) => void> = []
+  /** 自定义更新源持久化文件（userData 下，与访问口令等本机配置同目录）。 */
+  private readonly feedPath = join(app.getPath('userData'), 'update-feed.json')
+  /** 内置默认更新源：electron-builder publish 配置的 GitHub Releases。 */
+  private static readonly DEFAULT_FEED = { provider: 'github', owner: 'chichengzibu', repo: 'orange-desk' } as const
+
+  constructor() {
+    void this.loadFeed()
+  }
+
+  /** 启动时恢复自定义更新源；文件缺失或损坏时保持默认 GitHub 源。 */
+  private async loadFeed(): Promise<void> {
+    try {
+      const raw = await fs.readFile(this.feedPath, 'utf-8')
+      const parsed = JSON.parse(raw) as { url?: string }
+      if (typeof parsed.url === 'string' && isValidFeedUrl(parsed.url)) {
+        this.state = { ...this.state, feedUrl: parsed.url }
+        autoUpdater.setFeedURL({ provider: 'generic', url: parsed.url })
+      }
+    } catch {
+      // 未设置过更新源：使用打包进安装包的 GitHub 配置。
+    }
+  }
+
+  /**
+   * 设置自定义更新源（存放 latest.yml 与安装包的 http/https 目录，国内镜像或私有服务器）；
+   * 传空串恢复默认 GitHub Releases。非法地址拒绝并返回当前生效值。
+   */
+  setFeedUrl(url: string): { ok: boolean; url: string } {
+    const trimmed = url.trim()
+    if (trimmed && !isValidFeedUrl(trimmed)) return { ok: false, url: this.state.feedUrl ?? '' }
+    this.state = { ...this.state, feedUrl: trimmed }
+    if (trimmed) autoUpdater.setFeedURL({ provider: 'generic', url: trimmed })
+    else autoUpdater.setFeedURL(UpdateService.DEFAULT_FEED)
+    void fs.writeFile(this.feedPath, JSON.stringify({ url: trimmed }, null, 2)).catch(() => undefined)
+    return { ok: true, url: trimmed }
+  }
 
   getState(): UpdateState {
     return this.state

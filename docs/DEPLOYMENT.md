@@ -2,6 +2,22 @@
 
 本文面向自建信令 / TURN 的部署者。开发环境跑法见 [DEVELOPMENT.md](./DEVELOPMENT.md)，架构说明见 [ARCHITECTURE.md](./ARCHITECTURE.md)。
 
+## 0. 无服务器：局域网直连 + 内网穿透（Windows 推荐）
+
+没有云服务器时，一台 Windows 电脑即可当信令中枢，其余电脑/手机填它的局域网 IP 互联；异地时只穿透 TCP 7480 一条端口，媒体自动降级到信令中继（UDP 打洞不穿透 frp/隧道，中继兜底保证画面与键鼠照常）。
+
+```powershell
+# 1) 在信令机上以管理员运行（自动构建 + 放行防火墙 TCP 7480 + 打印局域网地址）
+powershell -ExecutionPolicy Bypass -File scripts\windows\start-signaling.ps1 -Token "自选长口令"
+# 2) 其他设备：桌面客户端「设置 → 信令服务」填 ws://<信令机局域网IP>:7480 + 同一令牌；
+#    手机浏览器打开 http://<信令机局域网IP>:7480/ 即是网页控制端（局域网 HTTP 下
+#    浏览器无 crypto.subtle，数据走明文兜底；要端到端加密请走下面的 HTTPS 隧道）。
+```
+
+- 防火墙单独放行/移除：`scripts\windows\firewall-signaling.ps1 [-Remove]`（需管理员）。
+- 异地穿透二选一：frp 模板见 `deploy/frp/*.toml.example`（仅转发 TCP 7480）；Cloudflare Tunnel 模板见 `deploy/cloudflared.yml.example`（提供 https 域名，网页端端到端加密可用）。
+- 局域网内 P2P 打洞通常可成功；穿透后 P2P 不通时连接会等 8 秒直连超时再降级中继，这是预期行为，不是故障。
+
 ## 1. 拓扑概览
 
 ```
@@ -46,6 +62,14 @@ openssl req -x509 -newkey rsa:2048 -nodes -days 3650 \
 | `ORANGE_ACCESS_TOKEN` | 无（开放模式） | 接入令牌；生产环境务必设置 |
 | `ORANGE_RATE_LIMIT` | 30/秒 | 单连接消息限流 |
 | `ORANGE_INVITE_LIMIT` | 10/分钟 | 单设备邀请限流，抑制配对码爆破 |
+| `ORANGE_WEB_DIR` | 自动探测 | 网页控制端静态目录；存在时信令端口同时托管网页端（手机打开 `https://<公网IP>:7480/` 即可当控制端） |
+
+### 2.2.1 托管网页控制端（可选）
+
+信令服务支持把网页控制端直接服务在 7480 端口上：本地先 `npm run build:web` 产出
+`packages/web/dist`，Docker 部署时挂载进容器并设置 `ORANGE_WEB_DIR`（docker-compose.yml
+中已备好注释行），手机浏览器打开 `https://<公网IP>:7480/` 即可使用，页面默认连回同一
+信令地址；也可继续用独立静态服务器（Nginx 等）部署 `packages/web/dist`。
 
 ### 2.3 防火墙 / 安全组
 
@@ -98,6 +122,18 @@ GH_TOKEN=<你的 GitHub 令牌> npm run package:win
 - 发布新 release 后，已安装的客户端在托盘「检查更新」或设置页检查即可发现并自动下载；下载完成后点「重启并安装更新」。
 - 开发模式（未打包）下更新功能整体禁用，不会访问网络。
 - 回滚：在 GitHub 上把旧版本 release 保留为 latest 即可让客户端回到旧版。
+- 自定义更新源：客户端设置页「自动更新」卡片可填写 http/https 目录（存放 latest.yml 与安装包，如同步 GitHub Releases 内容的国内镜像或私有服务器），保存后检查更新即从该地址下载；留空恢复 GitHub Releases。配置持久在本机 userData 的 update-feed.json。
+
+### 5.1 CI/CD 自动化（GitHub Actions）
+
+仓库内置两个工作流：
+
+- `.github/workflows/ci.yml`：推送到主分支或提交 PR 时，在 Windows runner 自动执行全量构建、类型检查与 `npm run verify` 验证链。
+- `.github/workflows/release.yml`：推送 `v*` 形式的标签（如 `v0.3.6`）时，自动构建 Windows / macOS / Linux 三平台安装包并上传到对应 GitHub Release，客户端即可检测到更新；使用工作流内置的 `GITHUB_TOKEN`，无需另配令牌。
+
+发布方式：合入版本号改动后执行 `git tag v0.3.6 && git push origin v0.3.6`，在 Actions 页面查看构建进度。
+
+注意：这两个工作流尚未在 GitHub 上实际跑过（开发环境无法访问远端），首次运行如有报错请按提示微调。安装包未做代码签名，Windows SmartScreen 提示属已知限制。
 
 ## 6. 升级与回滚（信令服务）
 

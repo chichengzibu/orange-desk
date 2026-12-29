@@ -283,7 +283,7 @@ function renderPng(size) {
   return encodePng(size, size, resizeArea(canvas, canvasSize, size))
 }
 
-for (const size of [256, 32, 512, 1024]) {
+for (const size of [256, 32, 192, 512, 1024]) {
   const png = renderPng(size)
   const name = size === 256 ? 'icon.png' : `icon-${size}.png`
   writeFileSync(join(assets, name), png)

@@ -28,9 +28,13 @@ services:
       ORANGE_TURN_URLS: "turn:turn.example.com:3478?transport=udp"
       # 可选：临时凭据有效期（秒），默认 43200（12 小时）
       # ORANGE_TURN_TTL: "43200"
+      # 可选：托管网页控制端（先本地 npm run build:web，再取消下面两行注释）
+      # ORANGE_WEB_DIR: /opt/orangedesk/web
     volumes:
       # 用 Let's Encrypt 或自签证书替换（目录内放 fullchain.pem / privkey.pem）
       - ./tls:/etc/orangedesk/tls:ro
+      # 网页控制端静态文件（配合上方 ORANGE_WEB_DIR）
+      # - ../packages/web/dist:/opt/orangedesk/web:ro
 
   turn:
     image: coturn/coturn:4.6

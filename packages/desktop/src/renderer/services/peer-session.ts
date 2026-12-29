@@ -256,6 +256,28 @@ export class PeerSession {
     return true
   }
 
+  /**
+   * 会话中热替换音视频轨道（切换显示器）：replaceTrack 不触发重新协商，
+   * 对端画面无缝切到新采集流。返回是否至少替换了一条轨道。
+   */
+  async replaceTracks(stream: MediaStream): Promise<boolean> {
+    if (this.closed) return false
+    try {
+      let replaced = false
+      for (const sender of this.pc.getSenders()) {
+        const kind = sender.track?.kind
+        if (!kind) continue
+        const next = kind === 'video' ? stream.getVideoTracks()[0] : stream.getAudioTracks()[0]
+        if (!next) continue
+        await sender.replaceTrack(next)
+        replaced = true
+      }
+      return replaced
+    } catch {
+      return false
+    }
+  }
+
   close(): void {
     if (this.closed) return
     this.closed = true

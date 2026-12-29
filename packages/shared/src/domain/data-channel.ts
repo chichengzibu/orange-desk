@@ -1,3 +1,4 @@
+import type { QualityProfile } from './access.js'
 import type { InputEvent, RelayFrame } from './session.js'
 
 /** 文件传输元数据，在分片发送前先送达对端。 */
@@ -9,6 +10,16 @@ export interface FileTransferMeta {
   chunkSize: number
   totalChunks: number
   createdAt: number
+  /**
+   * 被控端目标目录（绝对路径）：远程文件管理「上传到此处」使用；
+   * 省略时接收端写入默认下载目录。旧版本接收端会忽略该字段。
+   */
+  targetDir?: string
+  /**
+   * 保留目录结构的相对路径（文件夹下载）：如「资料/子目录/报告.docx」，
+   * 接收端在下载目录下按此还原子目录。旧版本接收端忽略该字段并平铺保存。
+   */
+  relPath?: string
 }
 
 /** 单个文件分片，data 为 base64 编码。 */
@@ -51,6 +62,16 @@ export interface ClipboardFile {
   base64: string
 }
 
+/** 远程文件管理的单个目录项（被控端目录列表回报）。 */
+export interface FsEntry {
+  name: string
+  path: string
+  isDir: boolean
+  size: number
+  /** 修改时间（毫秒时间戳）。 */
+  modifiedAt: number
+}
+
 /** 剪贴板快照：文本、PNG 图片、富文本 HTML 与文件列表。 */
 export interface ClipboardSnapshot {
   text: string
@@ -73,15 +94,92 @@ export interface ClipboardSignature {
   fileNames: string[]
 }
 
+/** 远程电源动作：锁定屏幕、关机、重启（对标 UU 远程电源管理）。 */
+export type RemotePowerAction = 'lock' | 'shutdown' | 'restart'
+
 /** 数据通道上的全部消息类型。 */
 export type DataChannelMessage =
   | { kind: 'input'; event: InputEvent }
+  /**
+   * 请求被控端发送 Ctrl+Alt+Del（SAS）：用于触达登录界面/锁屏/无密码入口。
+   * 由被控端主进程的输入桥执行，普通按键注入到不了安全桌面。
+   */
+  | { kind: 'sas' }
   | { kind: 'file-start'; meta: FileTransferMeta }
   | { kind: 'file-chunk'; chunk: FileChunkData }
   | { kind: 'file-end'; result: FileTransferResult }
   | { kind: 'file-receipt'; id: string; ok: boolean; sha256?: string; reason?: string }
   | { kind: 'file-state-request'; id: string }
   | { kind: 'file-state'; state: FileStateData }
+  /**
+   * 远程文件管理（第一阶段，只读浏览）：控制端请求被控端列出目录。
+   * path 为空串表示列出逻辑驱动器（Windows）或文件系统根（其他平台）。
+   */
+  | { kind: 'fs-list'; requestId: string; path: string }
+  /** 目录列表结果；ok=false 时 error 为稳定错误代码（not-found/denied 等）。 */
+  | {
+      kind: 'fs-list-result'
+      requestId: string
+      ok: boolean
+      error?: string
+      /** 实际列出的目录；失败时省略。 */
+      path?: string
+      /** 上级目录，用于面包屑导航；驱动器/文件系统根省略。 */
+      parent?: string
+      /** 条目超过上限被截断。 */
+      truncated?: boolean
+      entries?: FsEntry[]
+    }
+  /**
+   * 远程文件管理（下载）：控制端请求被控端把指定文件经文件传输通道发回。
+   * 被控端先回 fs-read-result 表明能否开始，随后走既有 file-start/chunk/end 流程。
+   */
+  | { kind: 'fs-read'; requestId: string; path: string }
+  /**
+   * 文件夹下载（对标 UU 文件管理）：控制端请求被控端把整个目录发回，
+   * 被控端遍历后逐文件走既有传输通道，meta.relPath 保留目录结构。
+   */
+  | { kind: 'fs-read-dir'; requestId: string; path: string }
+  /**
+   * 会话内文本聊天（对标 UU 会话聊天框）：双端可互发，明文经端到端加密
+   * 数据通道传输，只保存在两端内存里，不落盘、不进审计日志。
+   */
+  | { kind: 'chat'; text: string; at: number }
+  /**
+   * 会话中切换画质档位（对标 UU 清晰度选择）：控制端选择后通知被控端，
+   * 被控端以该档位为基准继续自适应（拥塞仍会临时降档）。
+   */
+  | { kind: 'quality-set'; profile: QualityProfile }
+  /**
+   * 会话中切换显示器（对标 UU「会话中切屏」）：控制端请求被控端回报
+   * 显示器列表，选定后请求被控端把采集源切到那块屏幕。
+   */
+  | { kind: 'display-list-request' }
+  | {
+      kind: 'display-list'
+      sources: Array<{ id: string; name: string; displayId?: string; width: number; height: number }>
+    }
+  | { kind: 'display-select'; sourceId: string }
+  /**
+   * 远程电源（对标 UU 远程关机/重启/锁定）：控制端经加密数据通道请求被控端执行，
+   * 由被控端主进程落地；锁定不中断会话，关机/重启执行后会话随之断开。
+   */
+  | { kind: 'remote-power'; action: RemotePowerAction }
+  /** 下载请求应答；ok=false 时 error 为稳定错误代码（not-found/denied/not-file 等）。 */
+  | {
+      kind: 'fs-read-result'
+      requestId: string
+      ok: boolean
+      error?: string
+      /** 文件名（路径末段）。 */
+      name?: string
+      /** 文件总大小（字节）。 */
+      size?: number
+      /** 文件夹下载：实际发送的文件数。 */
+      fileCount?: number
+      /** 文件夹下载：文件数超过上限被截断。 */
+      truncated?: boolean
+    }
   | {
       kind: 'clipboard'
       text: string
@@ -137,6 +235,8 @@ export interface TransferRecord {
   sha256?: string
   /** 因通道切换或手动暂停而进入可续传状态的次数。 */
   resumeCount?: number
+  /** 传输中的实时速度（kbps）；暂停/完成/取消后清除。 */
+  speedKbps?: number
 }
 
 /** 主进程安全写入文件后返回的落盘凭据。 */
