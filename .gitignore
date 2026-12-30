@@ -23,5 +23,4 @@ release-*/
 display-snapshots/
 scripts/tmp/
 
-# WSS 自签测试证书由测试脚本按需生成（见 scripts/verify-wss.mjs），不入库
-scripts/fixtures/*.pem
+# WSS 自签测试证书为一次性测试夹具（仅用于 127.0.0.1 测试），随仓库提交以保证 CI 干净环境可用
