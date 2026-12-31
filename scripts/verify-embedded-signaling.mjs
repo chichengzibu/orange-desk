@@ -140,6 +140,27 @@ const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
   record('设置页含异地连接提示', settingsView.includes('settings.signalingRemoteHint'))
 }
 
+// 8. 内嵌信令托管网页端：浏览器打开 http://主机:7480/ 应返回网页控制端首页。
+{
+  const embedded = new EmbeddedSignaling({
+    deviceId: 'dev-web',
+    port: 17492,
+    discoveryPort: 17493,
+    webDir: 'packages/web/dist',
+  })
+  await embedded.start()
+  const home = await fetch('http://127.0.0.1:17492/').then(async (res) => ({
+    status: res.status,
+    body: await res.text(),
+  }))
+  const appJs = await fetch('http://127.0.0.1:17492/app.js').then((res) => res.status)
+  await embedded.dispose()
+  record(
+    '内嵌信令托管网页端首页与脚本',
+    home.status === 200 && home.body.includes('app.js') && appJs === 200,
+  )
+}
+
 const failed = results.filter((item) => !item.passed)
 console.log(failed.length ? `\n${failed.length} 项失败` : `\n全部 ${results.length} 项通过`)
 process.exit(failed.length ? 1 : 0)

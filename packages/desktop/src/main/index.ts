@@ -14,7 +14,7 @@ import { InputInjector } from './services/input-injector.js'
 import { PrivacyCoverService } from './services/privacy-cover.js'
 import { RemoteFsService } from './services/remote-fs.js'
 import { ServiceBridge } from './services/service-bridge.js'
-import { EmbeddedSignaling } from './services/embedded-signaling.js'
+import { EmbeddedSignaling, resolveEmbeddedWebDir } from './services/embedded-signaling.js'
 import { TrustedDeviceStore } from './services/trusted-device-store.js'
 import { UpdateService } from './services/update-service.js'
 import { createMainWindow, getMainWindow, markAppQuitting } from './window.js'
@@ -140,8 +140,11 @@ if (gotMainInstanceLock) {
     await injector.initialize()
     // 内嵌信令：无需单独部署信令服务，局域网内实例自动选举主机供其他设备连接。
     const localDevice = await identity.getLocalDevice()
+    const embeddedWebDir = resolveEmbeddedWebDir(app.getAppPath())
+    writeSignalingDiag('embedded', `webDir=${embeddedWebDir ?? '-'} appPath=${app.getAppPath()} resourcesPath=${process.resourcesPath ?? '-'}`)
     embedded = new EmbeddedSignaling({
       deviceId: localDevice.id,
+      webDir: embeddedWebDir,
       onStatusChanged: (status) => {
         writeSignalingDiag('embedded', `role=${status.role} url=${status.url ?? '-'} host=${status.hostDeviceId ?? '-'} peers=${status.peers}${status.error ? ` error=${status.error}` : ''}`)
         const win = getMainWindow()

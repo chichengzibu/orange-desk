@@ -188,7 +188,9 @@ export class SignalingServer {
       response.end()
       return
     }
-    const webRoot = this.config.webDir as string
+    // 统一转绝对路径：相对 webDir（如测试/内嵌传入）与 resolve 出的绝对 filePath
+    // 直接比较会误判为穿越而 403。
+    const webRoot = resolve(this.config.webDir as string)
     let pathname: string
     try {
       pathname = decodeURIComponent(new URL(request.url ?? '/', 'http://localhost').pathname)

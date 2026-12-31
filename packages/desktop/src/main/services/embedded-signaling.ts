@@ -1,3 +1,6 @@
+import { existsSync } from 'node:fs'
+import { dirname, join } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import {
   DEFAULT_SIGNALING_PORT,
   DEVICE_TIMEOUT,
@@ -7,11 +10,29 @@ import {
 import { SignalingServer, type ServerConfig } from '@orange-desk/signaling/server'
 import { electHost, LanDiscovery, pickLanAddress } from './lan-discovery.js'
 
+/**
+ * 解析网页控制端静态目录：打包版取 extraResources 的 web-dist，
+ * 开发版取仓库内的 packages/web/dist。找不到时返回 undefined（只提供信令）。
+ * 优先用 app.getAppPath() 推导：开发版为 packages/desktop、打包版为
+ * resources/app.asar，`../web/dist` 在两种形态下都指向正确位置。
+ */
+export function resolveEmbeddedWebDir(appPath?: string): string | undefined {
+  const candidates: string[] = []
+  if (typeof process.resourcesPath === 'string' && process.resourcesPath) {
+    candidates.push(join(process.resourcesPath, 'web-dist'))
+  }
+  if (appPath) candidates.push(join(appPath, '..', 'web', 'dist'))
+  candidates.push(join(dirname(fileURLToPath(import.meta.url)), '..', '..', 'web', 'dist'))
+  return candidates.find((candidate) => existsSync(join(candidate, 'index.html')))
+}
+
 export interface EmbeddedSignalingOptions {
   deviceId: string
   /** 信令端口；缺省取环境变量 ORANGE_EMBEDDED_PORT，否则 7480。 */
   port?: number
   discoveryPort?: number
+  /** 网页控制端静态目录；存在时信令端口同时托管网页端。 */
+  webDir?: string
   onStatusChanged?: (status: EmbeddedSignalingStatus) => void
 }
 
@@ -167,6 +188,7 @@ export class EmbeddedSignaling {
       heartbeatInterval: HEARTBEAT_INTERVAL,
       deviceTimeout: DEVICE_TIMEOUT,
       maxConnections: 1_000,
+      ...(this.options.webDir ? { webDir: this.options.webDir } : {}),
     }
     const server = new SignalingServer(config)
     try {

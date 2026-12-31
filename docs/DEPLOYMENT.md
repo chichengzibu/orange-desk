@@ -29,7 +29,7 @@ powershell -ExecutionPolicy Bypass -File scripts\windows\start-signaling.ps1 -To
 powershell -ExecutionPolicy Bypass -File scripts\windows\start-tunnel.ps1 -Hostname desk.example.com
 ```
 
-然后在其他设备 Orange Desk「设置 → 信令服务」切换为「手动填写地址」，填 `wss://desk.example.com` 并应用。画面经信令中继传输（UDP 打洞不经过隧道），首次连接约等 8 秒直连超时后自动降级，属预期行为；键鼠、文件与剪贴板照常。frp 方案需要一台可入公网的服务器（frps），没有服务器时优先用 Cloudflare Tunnel。手机网页端需信令主机改用 `start-signaling.ps1` 单独部署（内嵌信令不托管网页端），隧道指向同一 7480 即可。
+然后在其他设备 Orange Desk「设置 → 信令服务」切换为「手动填写地址」，填 `wss://desk.example.com` 并应用。画面经信令中继传输（UDP 打洞不经过隧道），首次连接约等 8 秒直连超时后自动降级，属预期行为；键鼠、文件与剪贴板照常。frp 方案需要一台可入公网的服务器（frps），没有服务器时优先用 Cloudflare Tunnel。内嵌信令同时托管网页控制端：同局域网打开 `http://<主机局域网IP>:7480/`、异地打开 `https://desk.example.com/` 即可用手机网页控制。
 
 ## 1. 拓扑概览
 

@@ -14,6 +14,13 @@ files:
   - assets/**
   - package.json
 
+# 网页控制端静态产物：内嵌信令据此在 7480 端口托管网页端（手机打开 http://主机:7480/ 即可用）
+extraResources:
+  - from: ../web/dist
+    to: web-dist
+    filter:
+      - '**/*'
+
 # 无原生依赖，跳过自动 rebuild（robotjs 走内置 PowerShell 桥接，不参与打包）
 npmRebuild: false
 

@@ -11,8 +11,7 @@
   首次运行会打开浏览器登录 Cloudflare 并创建隧道；cloudflared 不存在时
   自动从官方 GitHub Releases 下载到 %LOCALAPPDATA%\OrangeDesk\。
 
-  注意：内嵌信令只提供 WebSocket，不托管网页控制端；手机网页端请改用
-  scripts\windows\start-signaling.ps1 单独部署信令（它会托管网页端）。
+  内嵌信令同时托管网页控制端：手机浏览器打开 https://<域名>/ 即可使用。
 
 .EXAMPLE
   powershell -ExecutionPolicy Bypass -File scripts\windows\start-tunnel.ps1 -Hostname desk.example.com
