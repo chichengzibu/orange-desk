@@ -394,6 +394,8 @@ export const zhCN = {
   'settings.signalingAutoPeer': '已发现局域网信令主机：{url}',
   'settings.signalingAutoExternal': '已连接本机已有信令服务：{url}',
   'settings.signalingAutoUnavailable': '内嵌信令不可用，请切换手动填写或重启应用',
+  'settings.signalingRemoteHint':
+    '异地（非局域网）连接：自动发现仅限同一局域网。异地时请在一台电脑上用 Cloudflare Tunnel 把信令暴露为域名（scripts\\windows\\start-tunnel.ps1），其他设备切换「手动填写地址」填 wss://域名；画面自动走信令中继，首次连接约等 8 秒直连超时后降级，属预期行为。',
   'settings.accessTokenLabel': '接入令牌（可选）',
   'settings.groupLabel': '设备组',
   'settings.applyCredentials': '应用凭据并重连',

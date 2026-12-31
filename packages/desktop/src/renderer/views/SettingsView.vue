@@ -693,6 +693,7 @@ onBeforeUnmount(() => {
         </label>
       </div>
       <p v-if="settings.signalingMode === 'auto'" class="hint">{{ embeddedText }}</p>
+      <p class="hint">{{ t('settings.signalingRemoteHint') }}</p>
       <label class="label" for="server-url">{{ t('settings.serverUrlLabel') }}</label>
       <div class="row">
         <input

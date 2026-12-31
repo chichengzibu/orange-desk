@@ -400,6 +400,8 @@ export const en: Record<MessageKey, string> = {
   'settings.signalingAutoPeer': 'Discovered a LAN signaling host: {url}',
   'settings.signalingAutoExternal': 'Connected to an existing local signaling service: {url}',
   'settings.signalingAutoUnavailable': 'Embedded signaling is unavailable; switch to manual or restart the app',
+  'settings.signalingRemoteHint':
+    'Remote (non-LAN) connections: auto-discovery only works on the same LAN. For remote access, expose signaling as a domain on one PC with Cloudflare Tunnel (scripts\\windows\\start-tunnel.ps1), then switch other devices to "Enter address manually" and use wss://<domain>; video falls back to signaling relay after an ~8s direct-connect timeout, which is expected.',
   'settings.accessTokenLabel': 'Access token (optional)',
   'settings.groupLabel': 'Device group',
   'settings.applyCredentials': 'Apply credentials & reconnect',

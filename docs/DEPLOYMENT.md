@@ -20,6 +20,17 @@ powershell -ExecutionPolicy Bypass -File scripts\windows\start-signaling.ps1 -To
 - 异地穿透二选一：frp 模板见 `deploy/frp/*.toml.example`（仅转发 TCP 7480）；Cloudflare Tunnel 模板见 `deploy/cloudflared.yml.example`（提供 https 域名，网页端端到端加密可用）。
 - 局域网内 P2P 打洞通常可成功；穿透后 P2P 不通时连接会等 8 秒直连超时再降级中继，这是预期行为，不是故障。
 
+#### 异地连接（无服务器，推荐 Cloudflare Tunnel）
+
+自动发现只在同一局域网生效。异地时在一台电脑（信令主机）上运行一键脚本，把本机 7480 暴露为 `wss` 域名（需一个托管在 Cloudflare 的域名，免费套餐即可；脚本自动下载 cloudflared、登录并创建隧道）：
+
+```powershell
+# 在信令主机上运行（保持窗口开启）
+powershell -ExecutionPolicy Bypass -File scripts\windows\start-tunnel.ps1 -Hostname desk.example.com
+```
+
+然后在其他设备 Orange Desk「设置 → 信令服务」切换为「手动填写地址」，填 `wss://desk.example.com` 并应用。画面经信令中继传输（UDP 打洞不经过隧道），首次连接约等 8 秒直连超时后自动降级，属预期行为；键鼠、文件与剪贴板照常。frp 方案需要一台可入公网的服务器（frps），没有服务器时优先用 Cloudflare Tunnel。手机网页端需信令主机改用 `start-signaling.ps1` 单独部署（内嵌信令不托管网页端），隧道指向同一 7480 即可。
+
 ## 1. 拓扑概览
 
 ```

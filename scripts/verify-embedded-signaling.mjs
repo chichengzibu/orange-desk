@@ -1,5 +1,6 @@
 // 验证安装版内嵌信令：信令子包导出可启动、局域网发现广播互通、
 // 主机选举确定性、内嵌服务单实例当主机、端口占用时回退已有服务。
+import { readFileSync } from 'node:fs'
 import { SignalingServer } from '../packages/signaling/dist/server.js'
 import {
   LanDiscovery,
@@ -115,6 +116,20 @@ const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
   )
   await second.dispose()
   await first.dispose()
+}
+
+// 7. 异地连接指引完整性：隧道一键脚本与设置页提示存在且内容指向 wss 手动模式。
+{
+  const tunnelScript = readFileSync('scripts/windows/start-tunnel.ps1', 'utf8')
+  record(
+    '异地隧道脚本就绪',
+    tunnelScript.includes('cloudflared') &&
+      tunnelScript.includes('cloudflare/cloudflared/releases') &&
+      tunnelScript.includes('http://localhost:$LocalPort') &&
+      tunnelScript.includes('wss://'),
+  )
+  const settingsView = readFileSync('packages/desktop/src/renderer/views/SettingsView.vue', 'utf8')
+  record('设置页含异地连接提示', settingsView.includes('settings.signalingRemoteHint'))
 }
 
 const failed = results.filter((item) => !item.passed)
