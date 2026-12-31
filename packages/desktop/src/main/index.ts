@@ -166,6 +166,7 @@ if (gotMainInstanceLock) {
       writeSignalingDiag('embedded', `start failed: ${error instanceof Error ? error.message : String(error)}`)
     }
     // 更新状态变化（发现新版/下载完成）时刷新托盘里的更新入口。
+    void tunnel.autoStartIfNeeded()
     updater.onStateChanged(() => refreshTray())
     // 语言切换：按新语言重建托盘菜单与正在显示的隐私屏遮挡页。
     onLocaleChanged(() => {

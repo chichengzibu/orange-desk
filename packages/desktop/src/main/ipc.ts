@@ -565,8 +565,17 @@ export function registerIpcHandlers({
 
   // 异地连接（Cloudflare Tunnel）：一键下载/登录/建隧道/启动。
   ipcMain.handle(IpcChannel.TunnelGetStatus, () => tunnel.getState())
-  ipcMain.handle(IpcChannel.TunnelStart, (_event, hostname: unknown) =>
-    tunnel.start(typeof hostname === 'string' ? hostname : ''),
+  ipcMain.handle(IpcChannel.TunnelStart, (_event, options: unknown) => {
+    if (typeof options === 'string') return tunnel.start({ mode: 'named', hostname: options })
+    const parsed = (options ?? {}) as { mode?: unknown; hostname?: unknown; autoStart?: unknown }
+    return tunnel.start({
+      mode: parsed.mode === 'quick' || parsed.mode === 'named' ? parsed.mode : undefined,
+      hostname: typeof parsed.hostname === 'string' ? parsed.hostname : undefined,
+      autoStart: typeof parsed.autoStart === 'boolean' ? parsed.autoStart : undefined,
+    })
+  })
+  ipcMain.handle(IpcChannel.TunnelSetAutoStart, (_event, autoStart: unknown) =>
+    tunnel.setAutoStart(autoStart === true),
   )
   ipcMain.handle(IpcChannel.TunnelStop, () => {
     tunnel.stop()

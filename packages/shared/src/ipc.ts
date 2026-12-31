@@ -66,6 +66,7 @@ export const IpcChannel = {
   TunnelGetStatus: 'tunnel:get-status',
   TunnelStart: 'tunnel:start',
   TunnelStop: 'tunnel:stop',
+  TunnelSetAutoStart: 'tunnel:set-auto-start',
   TunnelEvent: 'tunnel:event',
 } as const
 
@@ -79,6 +80,18 @@ export interface TunnelStatus {
   url: string
   binaryReady: boolean
   error: string
+  /** quick = trycloudflare.com 免注册临时隧道；named = 自有域名固定隧道。 */
+  mode?: 'quick' | 'named'
+  /** 是否在软件启动时自动开启隧道。 */
+  autoStart?: boolean
+  /** 上次使用的固定域名（named 模式），供界面回填。 */
+  lastHostname?: string
+}
+
+export interface TunnelStartOptions {
+  mode?: 'quick' | 'named'
+  hostname?: string
+  autoStart?: boolean
 }
 
 /** 内嵌信令服务在局域网中的角色。 */

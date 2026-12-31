@@ -34,6 +34,9 @@ const settingsTabs: { id: SettingsTab; labelKey: MessageKey }[] = [
 
 /** 异地连接（内置 Cloudflare Tunnel）：一键暴露本机信令为 wss 域名。 */
 const tunnelHostname = ref('')
+const tunnelMode = ref<'quick' | 'named'>('quick')
+const tunnelAutoStart = ref(false)
+const tunnelCopied = ref(false)
 const tunnelStatus = ref<TunnelStatus | null>(null)
 const tunnelBusy = computed(
   () => tunnelStatus.value?.phase === 'downloading' || tunnelStatus.value?.phase === 'login' || tunnelStatus.value?.phase === 'creating',
@@ -44,12 +47,28 @@ const tunnelStatusText = computed(() => {
   if (status.phase === 'running') return t('settings.tunnelRunning', { url: status.url })
   if (status.phase === 'downloading') return t('settings.tunnelDownloading')
   if (status.phase === 'login') return t('settings.tunnelLogin')
-  if (status.phase === 'creating') return t('settings.tunnelCreating')
+  if (status.phase === 'creating') return status.mode === 'quick' ? t('settings.tunnelQuickConnecting') : t('settings.tunnelCreating')
   if (status.phase === 'error') return t('settings.tunnelError', { error: status.error })
   return t('settings.tunnelIdle')
 })
 async function startTunnel(): Promise<void> {
-  tunnelStatus.value = await api.tunnel.start(tunnelHostname.value.trim())
+  tunnelStatus.value = await api.tunnel.start({
+    mode: tunnelMode.value,
+    hostname: tunnelMode.value === 'named' ? tunnelHostname.value.trim() : undefined,
+    autoStart: tunnelAutoStart.value,
+  })
+}
+
+async function changeTunnelAutoStart(enabled: boolean): Promise<void> {
+  tunnelAutoStart.value = enabled
+  tunnelStatus.value = await api.tunnel.setAutoStart(enabled)
+}
+
+async function copyTunnelUrl(): Promise<void> {
+  if (!tunnelStatus.value?.url) return
+  await navigator.clipboard.writeText(tunnelStatus.value.url)
+  tunnelCopied.value = true
+  window.setTimeout(() => (tunnelCopied.value = false), 1800)
 }
 async function stopTunnel(): Promise<void> {
   tunnelStatus.value = await api.tunnel.stop()
@@ -309,10 +328,15 @@ onMounted(async () => {
   void refreshAudit()
   // 异地连接状态：拉取当前状态并订阅主进程推送。
   tunnelStatus.value = await api.tunnel.getStatus()
-  if (tunnelStatus.value.hostname) tunnelHostname.value = tunnelStatus.value.hostname
+  if (tunnelStatus.value.mode) tunnelMode.value = tunnelStatus.value.mode
+  if (typeof tunnelStatus.value.autoStart === 'boolean') tunnelAutoStart.value = tunnelStatus.value.autoStart
+  if (tunnelStatus.value.lastHostname) tunnelHostname.value = tunnelStatus.value.lastHostname
+  else if (tunnelStatus.value.hostname && tunnelStatus.value.mode === 'named') tunnelHostname.value = tunnelStatus.value.hostname
   unsubscribeTunnel = api.tunnel.onEvent((status) => {
     tunnelStatus.value = status
-    if (status.hostname) tunnelHostname.value = status.hostname
+    if (status.mode) tunnelMode.value = status.mode
+    if (typeof status.autoStart === 'boolean') tunnelAutoStart.value = status.autoStart
+    if (status.lastHostname) tunnelHostname.value = status.lastHostname
   })
 })
 
@@ -577,29 +601,61 @@ onBeforeUnmount(() => {
               <el-divider />
               <h3 class="subhead">{{ t('settings.sectionTunnel') }}</h3>
               <p class="hint">{{ t('settings.tunnelHint') }}</p>
-              <el-form label-position="top">
-                <el-form-item :label="t('settings.tunnelHostnameLabel')">
-                  <div class="row">
-                    <el-input
-                      v-model="tunnelHostname"
-                      class="mono-input"
-                      placeholder="desk.example.com"
-                      :disabled="tunnelBusy || tunnelStatus?.phase === 'running'"
-                      style="max-width: 340px"
-                    />
-                    <el-button
-                      v-if="tunnelStatus?.phase !== 'running'"
-                      type="primary"
-                      :loading="tunnelBusy"
-                      :disabled="!tunnelHostname.trim()"
-                      @click="startTunnel"
-                    >
-                      {{ t('settings.tunnelStart') }}
-                    </el-button>
-                    <el-button v-else @click="stopTunnel">{{ t('settings.tunnelStop') }}</el-button>
-                  </div>
-                </el-form-item>
-              </el-form>
+              <el-segmented
+                v-model="tunnelMode"
+                :disabled="tunnelBusy || tunnelStatus?.phase === 'running'"
+                :options="[
+                  { label: t('settings.tunnelModeQuick'), value: 'quick' },
+                  { label: t('settings.tunnelModeNamed'), value: 'named' },
+                ]"
+              />
+              <template v-if="tunnelMode === 'quick'">
+                <p class="hint">{{ t('settings.tunnelQuickHint') }}</p>
+                <div class="row">
+                  <el-button
+                    v-if="tunnelStatus?.phase !== 'running'"
+                    type="primary"
+                    :loading="tunnelBusy"
+                    @click="startTunnel"
+                  >
+                    {{ t('settings.tunnelStart') }}
+                  </el-button>
+                  <template v-else>
+                    <el-button @click="stopTunnel">{{ t('settings.tunnelStop') }}</el-button>
+                    <el-button @click="copyTunnelUrl">{{ tunnelCopied ? t('settings.tunnelCopied') : t('settings.tunnelCopy') }}</el-button>
+                  </template>
+                </div>
+              </template>
+              <template v-else>
+                <p class="hint">{{ t('settings.tunnelNamedHint') }}</p>
+                <el-form label-position="top">
+                  <el-form-item :label="t('settings.tunnelHostnameLabel')">
+                    <div class="row">
+                      <el-input
+                        v-model="tunnelHostname"
+                        class="mono-input"
+                        placeholder="desk.example.com"
+                        :disabled="tunnelBusy || tunnelStatus?.phase === 'running'"
+                        style="max-width: 340px"
+                      />
+                      <el-button
+                        v-if="tunnelStatus?.phase !== 'running'"
+                        type="primary"
+                        :loading="tunnelBusy"
+                        :disabled="!tunnelHostname.trim()"
+                        @click="startTunnel"
+                      >
+                        {{ t('settings.tunnelStart') }}
+                      </el-button>
+                      <el-button v-else @click="stopTunnel">{{ t('settings.tunnelStop') }}</el-button>
+                    </div>
+                  </el-form-item>
+                </el-form>
+              </template>
+              <div class="switch-line">
+                <el-switch :model-value="tunnelAutoStart" @change="changeTunnelAutoStart" />
+                <span>{{ t('settings.tunnelAutoStart') }}</span>
+              </div>
               <el-alert
                 :title="tunnelStatusText"
                 :type="tunnelStatus?.phase === 'running' ? 'success' : tunnelStatus?.phase === 'error' ? 'error' : 'info'"

@@ -185,8 +185,9 @@ export interface OrangeDeskApi {
   /** 异地连接：内置 Cloudflare Tunnel 一键暴露本机信令为 wss 域名。 */
   tunnel: {
     getStatus(): Promise<TunnelStatus>
-    start(hostname: string): Promise<TunnelStatus>
+    start(options: { mode?: 'quick' | 'named'; hostname?: string; autoStart?: boolean }): Promise<TunnelStatus>
     stop(): Promise<TunnelStatus>
+    setAutoStart(autoStart: boolean): Promise<TunnelStatus>
     onEvent(listener: (status: TunnelStatus) => void): () => void
   }
 }
@@ -314,8 +315,9 @@ const api: OrangeDeskApi = {
   },
   tunnel: {
     getStatus: () => ipcRenderer.invoke(IpcChannel.TunnelGetStatus),
-    start: (hostname) => ipcRenderer.invoke(IpcChannel.TunnelStart, hostname),
+    start: (options) => ipcRenderer.invoke(IpcChannel.TunnelStart, options),
     stop: () => ipcRenderer.invoke(IpcChannel.TunnelStop),
+    setAutoStart: (autoStart) => ipcRenderer.invoke(IpcChannel.TunnelSetAutoStart, autoStart),
     onEvent: (listener) => {
       const handler = (_event: Electron.IpcRendererEvent, status: TunnelStatus) => listener(status)
       ipcRenderer.on(IpcChannel.TunnelEvent, handler)
