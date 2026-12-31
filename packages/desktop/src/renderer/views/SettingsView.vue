@@ -212,8 +212,7 @@ function gamepadActionValue(index: number): string {
   return action.key.toLowerCase()
 }
 
-function changeGamepadAction(index: number, event: Event): void {
-  const value = (event.target as HTMLSelectElement | null)?.value ?? 'none'
+function changeGamepadAction(index: number, value: string): void {
   let action: GamepadAction
   if (value === 'none') action = { type: 'none' }
   else if (value === 'mouse-left' || value === 'mouse-right') {
@@ -234,11 +233,9 @@ function resetGamepadMapping(): void {
   settings.gamepad = structuredClone(DEFAULT_GAMEPAD_MAPPING)
 }
 
-function applyPreset(event: Event): void {
-  const select = event.target as HTMLSelectElement
-  const applied = applyGamePreset(select.value, settings.gamepad.enabled)
+function applyPreset(value: string): void {
+  const applied = applyGamePreset(value, settings.gamepad.enabled)
   if (applied) settings.gamepad = applied
-  select.value = ''
 }
 
 async function pickPrivacyImage(): Promise<void> {
@@ -319,20 +316,17 @@ onMounted(async () => {
   })
 })
 
-async function changeAutoLaunch(event: Event): Promise<void> {
-  const enabled = (event.target as HTMLInputElement | null)?.checked ?? false
+async function setAutoLaunch(enabled: boolean): Promise<void> {
   await api.autoLaunch.set(enabled)
   autoLaunchEnabled.value = await api.autoLaunch.get()
 }
 
-function selectCaptureSource(event: Event): void {
-  const value = (event.target as HTMLSelectElement | null)?.value ?? ''
+function onCaptureSource(value: string): void {
   const source = sources.value.find((item) => (item.displayId || item.name) === value)
   settings.setCaptureSource(source?.name ?? '', source?.displayId ?? '', source?.bounds)
 }
 
-function changeCaptureFps(event: Event): void {
-  const value = Number((event.target as HTMLSelectElement | null)?.value ?? 60)
+function onCaptureFps(value: number): void {
   settings.captureMaxFrameRate = [30, 60, 90, 120].includes(value) ? value : 60
 }
 
@@ -390,8 +384,7 @@ const languageOptions = [
   { value: 'en', labelKey: 'settings.languageEn' },
 ] as const
 
-function changeLanguage(event: Event): void {
-  const value = (event.target as HTMLSelectElement | null)?.value ?? 'auto'
+function onLanguageChange(value: string): void {
   setLanguageSetting(value === 'zh-CN' || value === 'en' ? value : 'auto')
 }
 
@@ -476,391 +469,395 @@ onBeforeUnmount(() => {
     <h1 class="page-title">{{ t('settings.title') }}</h1>
     <p class="page-subtitle">{{ t('settings.subtitle') }}</p>
     <div class="settings-layout">
-      <nav class="settings-nav" aria-label="settings">
-        <button
-          v-for="tab in settingsTabs"
-          :key="tab.id"
-          type="button"
-          class="settings-nav-item"
-          :class="{ active: activeTab === tab.id }"
-          @click="activeTab = tab.id"
-        >
-          {{ t(tab.labelKey) }}
-        </button>
-      </nav>
-      <div class="settings-content">
-
-    <section v-show="activeTab === 'device'" class="card section">
-      <h2>{{ t('settings.sectionDevice') }}</h2>
-      <label class="label" for="device-name">{{ t('settings.deviceName') }}</label>
-      <div class="row">
-        <input id="device-name" v-model="deviceName" class="input" maxlength="32" />
-        <button class="btn btn-primary" @click="saveDeviceName">{{ t('settings.save') }}</button>
-        <span v-if="savedName" class="hint">{{ t('settings.saved') }}</span>
-      </div>
-      <p class="hint">{{ t('settings.currentPairingCode', { code: deviceStore.local?.pairingCode ?? '—' }) }}</p>
-      <button class="btn btn-sm" @click="deviceStore.regeneratePairingCode()">{{ t('settings.regenerateCode') }}</button>
-    </section>
-
-    <section v-show="activeTab === 'device'" class="card section">
-      <h2>{{ t('settings.sectionStartup') }}</h2>
-      <label class="switch-row">
-        <input type="checkbox" :checked="autoLaunchEnabled" @change="changeAutoLaunch" />
-        <span>{{ t('settings.autoLaunch') }}</span>
-      </label>
-      <div class="row">
-        <button class="btn btn-sm" @click="api.window.hideToTray()">{{ t('settings.hideToTray') }}</button>
-        <span class="hint">{{ t('settings.backgroundHint') }}</span>
-      </div>
-    </section>
-
-    <section v-show="activeTab === 'device'" class="card section">
-      <h2>{{ t('settings.sectionUnattended') }}</h2>
-      <p class="hint">
-        {{ t('settings.unattendedHint') }}
-      </p>
-      <p class="access-state">
-        {{ t('settings.currentStatus') }}<strong>{{ accessStatus?.enabled ? t('settings.enabled') : t('settings.disabled') }}</strong>{{ lockLabel }}
-      </p>
-      <div class="row">
-        <input
-          v-model="accessSecret"
-          class="input"
-          type="password"
-          maxlength="128"
-          autocomplete="off"
-          :placeholder="t('settings.secretPlaceholder')"
-        />
-        <button class="btn btn-primary" :disabled="accessBusy" @click="enableAccess">{{ t('settings.enableAction') }}</button>
-        <button class="btn" :disabled="accessBusy || !accessStatus?.configured" @click="disableAccess">
-          {{ t('settings.disableAction') }}
-        </button>
-      </div>
-      <p v-if="accessMessage" class="hint">{{ accessMessage }}</p>
-      <p class="hint">
-        {{ t('settings.securityHint') }}
-      </p>
-    </section>
-
-    <section v-show="activeTab === 'display'" class="card section">
-      <h2>{{ t('settings.sectionSharedScreen') }}</h2>
-      <label class="label" for="capture-source">{{ t('settings.captureScreenLabel') }}</label>
-      <select
-        id="capture-source"
-        :value="settings.captureSourceId || settings.captureSourceName"
-        class="input"
-        @change="selectCaptureSource"
+      <el-menu
+        :default-active="activeTab"
+        class="settings-nav"
+        @select="(id: string) => (activeTab = id as SettingsTab)"
       >
-        <option v-for="source in sources" :key="source.id" :value="source.displayId || source.name">
-          {{ source.name }}{{ source.displayId ? ` · ${source.displayId}` : '' }}
-        </option>
-      </select>
-      <p class="hint">
-        {{ t('settings.captureScreenHint') }}
-      </p>
-      <label class="switch-row">
-        <input v-model="settings.captureAudio" type="checkbox" />
-        <span>{{ t('settings.captureAudio') }}</span>
-      </label>
-      <p class="hint">
-        {{ t('settings.captureAudioHint') }}
-      </p>
-      <label class="label" for="capture-fps">{{ t('settings.captureFpsLabel') }}</label>
-      <select id="capture-fps" class="input" :value="settings.captureMaxFrameRate" @change="changeCaptureFps">
-        <option :value="30">{{ t('settings.fpsEco') }}</option>
-        <option :value="60">{{ t('settings.fpsDefault') }}</option>
-        <option :value="90">{{ t('settings.fpsSmooth') }}</option>
-        <option :value="120">{{ t('settings.fpsGame') }}</option>
-      </select>
-      <p class="hint">{{ t('settings.captureFpsHint') }}</p>
-      <label class="switch-row">
-        <input v-model="settings.privacyScreen" type="checkbox" />
-        <span>{{ t('settings.privacyScreen') }}</span>
-      </label>
-      <p class="hint">
-        {{ t('settings.privacyScreenHint') }}
-      </p>
-      <template v-if="settings.privacyScreen">
-        <label class="label" for="privacy-mode">{{ t('settings.privacyModeLabel') }}</label>
-        <select id="privacy-mode" class="input" v-model="settings.privacyMode">
-          <option value="screensaver">{{ t('settings.privacyModeScreensaver') }}</option>
-          <option value="screenoff">{{ t('settings.privacyModeScreenOff') }}</option>
-        </select>
-        <p class="hint">{{ t('settings.privacyModeHint') }}</p>
-        <template v-if="settings.privacyMode === 'screensaver'">
-          <label class="label" for="privacy-image">{{ t('settings.privacyImageLabel') }}</label>
-          <div class="row">
-            <input id="privacy-image" class="input mono" v-model="settings.privacyImage" :placeholder="t('settings.privacyImagePlaceholder')" />
-            <button class="btn btn-sm" @click="pickPrivacyImage">{{ t('settings.privacyImagePick') }}</button>
-            <button v-if="settings.privacyImage" class="btn btn-sm" @click="settings.privacyImage = ''">{{ t('common.clear') }}</button>
+        <el-menu-item v-for="tab in settingsTabs" :key="tab.id" :index="tab.id">
+          {{ t(tab.labelKey) }}
+        </el-menu-item>
+      </el-menu>
+
+      <div class="settings-content">
+        <!-- 设备 -->
+        <el-card v-show="activeTab === 'device'" shadow="never" class="section">
+          <template #header>{{ t('settings.sectionDevice') }}</template>
+          <el-form label-position="top">
+            <el-form-item :label="t('settings.deviceName')">
+              <div class="row">
+                <el-input v-model="deviceName" maxlength="32" style="max-width: 320px" />
+                <el-button type="primary" @click="saveDeviceName">{{ t('settings.save') }}</el-button>
+                <el-tag v-if="savedName" type="success">{{ t('settings.saved') }}</el-tag>
+              </div>
+            </el-form-item>
+          </el-form>
+          <p class="hint">{{ t('settings.currentPairingCode', { code: deviceStore.local?.pairingCode ?? '—' }) }}</p>
+          <el-button size="small" @click="deviceStore.regeneratePairingCode()">{{ t('settings.regenerateCode') }}</el-button>
+        </el-card>
+
+        <el-card v-show="activeTab === 'device'" shadow="never" class="section">
+          <template #header>{{ t('settings.sectionStartup') }}</template>
+          <div class="switch-line">
+            <el-switch :model-value="autoLaunchEnabled" @change="setAutoLaunch" />
+            <span>{{ t('settings.autoLaunch') }}</span>
           </div>
-          <p class="hint">{{ t('settings.privacyImageHint') }}</p>
-        </template>
-      </template>
-      <label class="switch-row">
-        <input v-model="settings.lockAfterSession" type="checkbox" />
-        <span>{{ t('settings.lockAfterSession') }}</span>
-      </label>
-      <p class="hint">{{ t('settings.lockAfterSessionHint') }}</p>
-    </section>
+          <div class="row">
+            <el-button size="small" @click="api.window.hideToTray()">{{ t('settings.hideToTray') }}</el-button>
+            <span class="hint">{{ t('settings.backgroundHint') }}</span>
+          </div>
+        </el-card>
 
-    <section v-show="activeTab === 'device'" class="card section">
-      <h2>{{ t('settings.sectionSecureDesktop') }}</h2>
-      <p class="hint">{{ t('settings.sdHint') }}</p>
-      <p class="access-state">
-        {{ t('settings.sdStatusLabel') }}<strong>{{ secureDesktopText }}</strong>
-      </p>
-      <p v-if="desktopStatus?.desktop" class="hint">
-        {{ t('settings.sdDesktopLabel', { name: desktopStatus.desktop }) }}
-      </p>
-      <p class="access-state">
-        {{ t('settings.svcStatusLabel') }}<strong>{{ serviceStatusText }}</strong>
-      </p>
-      <button class="btn btn-sm" :disabled="desktopStatusBusy" @click="refreshDesktopStatus">
-        {{ desktopStatusBusy ? t('settings.sdChecking') : t('settings.sdRefresh') }}
-      </button>
-    </section>
+        <el-card v-show="activeTab === 'device'" shadow="never" class="section">
+          <template #header>{{ t('settings.sectionUnattended') }}</template>
+          <p class="hint">{{ t('settings.unattendedHint') }}</p>
+          <div class="status-line">
+            <span>{{ t('settings.currentStatus') }}</span>
+            <el-tag :type="accessStatus?.enabled ? 'success' : 'info'">
+              {{ accessStatus?.enabled ? t('settings.enabled') : t('settings.disabled') }}
+            </el-tag>
+            <span v-if="lockLabel" class="hint">{{ lockLabel }}</span>
+          </div>
+          <div class="row">
+            <el-input
+              v-model="accessSecret"
+              type="password"
+              show-password
+              maxlength="128"
+              autocomplete="off"
+              :placeholder="t('settings.secretPlaceholder')"
+              style="max-width: 340px"
+            />
+            <el-button type="primary" :loading="accessBusy" @click="enableAccess">{{ t('settings.enableAction') }}</el-button>
+            <el-button :loading="accessBusy" :disabled="!accessStatus?.configured" @click="disableAccess">
+              {{ t('settings.disableAction') }}
+            </el-button>
+          </div>
+          <el-alert v-if="accessMessage" :title="accessMessage" type="info" :closable="false" show-icon class="msg-alert" />
+          <p class="hint">{{ t('settings.securityHint') }}</p>
+        </el-card>
 
-    <section v-show="activeTab === 'device'" class="card section">
-      <h2>{{ t('settings.sectionAudit') }}</h2>
-      <p class="hint">{{ t('settings.auditHint') }}</p>
-      <div class="row">
-        <button class="btn btn-sm" :disabled="auditBusy" @click="refreshAudit">
-          {{ auditBusy ? t('settings.auditLoading') : t('settings.auditRefresh') }}
-        </button>
-        <button class="btn btn-sm" @click="clearAudit">{{ t('settings.auditClear') }}</button>
-      </div>
-      <p v-if="!auditEvents.length" class="hint">{{ t('settings.auditEmpty') }}</p>
-      <ul v-else class="audit-list">
-        <li v-for="(event, index) in auditEvents" :key="index">
-          <span class="audit-time">{{ formatAuditTime(event.ts) }}</span>
-          <strong>{{ auditKindLabel(event.kind) }}</strong>
-          <span class="audit-subject">{{ event.subject }}</span>
-          <span v-if="event.detail" class="audit-detail">{{ event.detail }}</span>
-        </li>
-      </ul>
-    </section>
+        <el-card v-show="activeTab === 'device'" shadow="never" class="section">
+          <template #header>{{ t('settings.sectionSecureDesktop') }}</template>
+          <p class="hint">{{ t('settings.sdHint') }}</p>
+          <div class="status-line">
+            <span>{{ t('settings.sdStatusLabel') }}</span>
+            <strong>{{ secureDesktopText }}</strong>
+          </div>
+          <p v-if="desktopStatus?.desktop" class="hint">
+            {{ t('settings.sdDesktopLabel', { name: desktopStatus.desktop }) }}
+          </p>
+          <div class="status-line">
+            <span>{{ t('settings.svcStatusLabel') }}</span>
+            <strong>{{ serviceStatusText }}</strong>
+          </div>
+          <el-button size="small" :loading="desktopStatusBusy" @click="refreshDesktopStatus">
+            {{ desktopStatusBusy ? t('settings.sdChecking') : t('settings.sdRefresh') }}
+          </el-button>
+        </el-card>
 
-    <section v-show="activeTab === 'display'" class="card section">
-      <h2>{{ t('settings.sectionGamepad') }}</h2>
-      <label class="switch-row">
-        <input v-model="settings.gamepad.enabled" type="checkbox" />
-        <span>{{ t('settings.gamepadEnable') }}</span>
-      </label>
-      <p class="hint">
-        {{ t('settings.gamepadHint') }}
-      </p>
-      <div class="preset-row">
-        <label class="label" for="game-preset">{{ t('settings.gamepadPresetLabel') }}</label>
-        <select id="game-preset" class="input" @change="applyPreset($event)">
-          <option value="">{{ t('settings.gamepadPresetPlaceholder') }}</option>
-          <option v-for="preset in GAME_PRESETS" :key="preset.id" :value="preset.id">
-            {{ t(preset.labelKey) }}
-          </option>
-        </select>
-      </div>
-      <div class="gamepad-grid">
-        <label v-for="(label, index) in gamepadButtonLabels" :key="index" class="gamepad-row">
-          <span>{{ label() }}</span>
-          <select
-            class="input"
-            :value="gamepadActionValue(Number(index))"
-            @change="changeGamepadAction(Number(index), $event)"
-          >
-            <option v-for="option in gamepadActionOptions" :key="option.value" :value="option.value">
-              {{ t(option.labelKey) }}
-            </option>
-          </select>
-        </label>
-      </div>
-      <label class="switch-row">
-        <input v-model="settings.gamepad.leftStickAsArrows" type="checkbox" />
-        <span>{{ t('settings.gamepadLeftStick') }}</span>
-      </label>
-      <label class="switch-row">
-        <input v-model="settings.gamepad.rightStickAsMouse" type="checkbox" />
-        <span>{{ t('settings.gamepadRightStick') }}</span>
-      </label>
-      <button class="btn btn-sm" @click="resetGamepadMapping">{{ t('settings.gamepadReset') }}</button>
-    </section>
+        <el-card v-show="activeTab === 'device'" shadow="never" class="section">
+          <template #header>{{ t('settings.sectionAudit') }}</template>
+          <p class="hint">{{ t('settings.auditHint') }}</p>
+          <div class="row">
+            <el-button size="small" :loading="auditBusy" @click="refreshAudit">
+              {{ auditBusy ? t('settings.auditLoading') : t('settings.auditRefresh') }}
+            </el-button>
+            <el-button size="small" @click="clearAudit">{{ t('settings.auditClear') }}</el-button>
+          </div>
+          <p v-if="!auditEvents.length" class="hint">{{ t('settings.auditEmpty') }}</p>
+          <el-table v-else :data="auditEvents" size="small" class="audit-table">
+            <el-table-column :label="t('settings.auditColTime')" width="170">
+              <template #default="{ row }">{{ formatAuditTime(row.ts) }}</template>
+            </el-table-column>
+            <el-table-column :label="t('settings.auditColKind')" width="140">
+              <template #default="{ row }">{{ auditKindLabel(row.kind) }}</template>
+            </el-table-column>
+            <el-table-column prop="subject" :label="t('settings.auditColSubject')" min-width="140" show-overflow-tooltip />
+            <el-table-column prop="detail" :label="t('settings.auditColDetail')" min-width="160" show-overflow-tooltip />
+          </el-table>
+        </el-card>
 
-    <section v-show="activeTab === 'connection'" class="card section">
-      <h2>{{ t('settings.sectionConnection') }}</h2>
-      <label class="label" for="preference">{{ t('settings.pathLabel') }}</label>
-      <select id="preference" v-model="settings.connection.preference" class="input">
-        <option v-for="option in preferenceOptions" :key="option.value" :value="option.value">
-          {{ t(option.labelKey) }}
-        </option>
-      </select>
-      <p class="hint">
-        {{ t('settings.prefHint') }}
-      </p>
+        <!-- 画面 -->
+        <el-card v-show="activeTab === 'display'" shadow="never" class="section">
+          <template #header>{{ t('settings.sectionSharedScreen') }}</template>
+          <el-form label-position="top">
+            <el-form-item :label="t('settings.captureScreenLabel')">
+              <el-select :model-value="settings.captureSourceId || settings.captureSourceName" style="width: 100%" @change="onCaptureSource">
+                <el-option
+                  v-for="source in sources"
+                  :key="source.id"
+                  :label="source.name + (source.displayId ? ' · ' + source.displayId : '')"
+                  :value="source.displayId || source.name"
+                />
+              </el-select>
+            </el-form-item>
+          </el-form>
+          <p class="hint">{{ t('settings.captureScreenHint') }}</p>
+          <div class="switch-line">
+            <el-switch v-model="settings.captureAudio" />
+            <span>{{ t('settings.captureAudio') }}</span>
+          </div>
+          <p class="hint">{{ t('settings.captureAudioHint') }}</p>
+          <el-form label-position="top">
+            <el-form-item :label="t('settings.captureFpsLabel')">
+              <el-select :model-value="settings.captureMaxFrameRate" style="width: 220px" @change="onCaptureFps">
+                <el-option :value="30" :label="t('settings.fpsEco')" />
+                <el-option :value="60" :label="t('settings.fpsDefault')" />
+                <el-option :value="90" :label="t('settings.fpsSmooth')" />
+                <el-option :value="120" :label="t('settings.fpsGame')" />
+              </el-select>
+            </el-form-item>
+          </el-form>
+          <p class="hint">{{ t('settings.captureFpsHint') }}</p>
+          <div class="switch-line">
+            <el-switch v-model="settings.privacyScreen" />
+            <span>{{ t('settings.privacyScreen') }}</span>
+          </div>
+          <p class="hint">{{ t('settings.privacyScreenHint') }}</p>
+          <template v-if="settings.privacyScreen">
+            <el-form label-position="top">
+              <el-form-item :label="t('settings.privacyModeLabel')">
+                <el-select v-model="settings.privacyMode" style="width: 220px">
+                  <el-option value="screensaver" :label="t('settings.privacyModeScreensaver')" />
+                  <el-option value="screenoff" :label="t('settings.privacyModeScreenOff')" />
+                </el-select>
+              </el-form-item>
+            </el-form>
+            <p class="hint">{{ t('settings.privacyModeHint') }}</p>
+            <template v-if="settings.privacyMode === 'screensaver'">
+              <el-form label-position="top">
+                <el-form-item :label="t('settings.privacyImageLabel')">
+                  <div class="row">
+                    <el-input v-model="settings.privacyImage" class="mono-input" :placeholder="t('settings.privacyImagePlaceholder')" style="max-width: 340px" />
+                    <el-button size="small" @click="pickPrivacyImage">{{ t('settings.privacyImagePick') }}</el-button>
+                    <el-button v-if="settings.privacyImage" size="small" @click="settings.privacyImage = ''">{{ t('common.clear') }}</el-button>
+                  </div>
+                </el-form-item>
+              </el-form>
+              <p class="hint">{{ t('settings.privacyImageHint') }}</p>
+            </template>
+          </template>
+          <div class="switch-line">
+            <el-switch v-model="settings.lockAfterSession" />
+            <span>{{ t('settings.lockAfterSession') }}</span>
+          </div>
+          <p class="hint">{{ t('settings.lockAfterSessionHint') }}</p>
+        </el-card>
 
-      <label class="label" for="ice-policy">{{ t('settings.iceLabel') }}</label>
-      <select id="ice-policy" v-model="settings.connection.icePolicy" class="input">
-        <option value="all">{{ t('settings.iceAll') }}</option>
-        <option value="relay">{{ t('settings.iceRelay') }}</option>
-      </select>
-      <p class="hint">{{ t('settings.iceHint') }}</p>
+        <el-card v-show="activeTab === 'display'" shadow="never" class="section">
+          <template #header>{{ t('settings.sectionGamepad') }}</template>
+          <div class="switch-line">
+            <el-switch v-model="settings.gamepad.enabled" />
+            <span>{{ t('settings.gamepadEnable') }}</span>
+          </div>
+          <p class="hint">{{ t('settings.gamepadHint') }}</p>
+          <el-form label-position="top">
+            <el-form-item :label="t('settings.gamepadPresetLabel')">
+              <el-select clearable style="width: 260px" :placeholder="t('settings.gamepadPresetPlaceholder')" @change="applyPreset">
+                <el-option v-for="preset in GAME_PRESETS" :key="preset.id" :value="preset.id" :label="t(preset.labelKey)" />
+              </el-select>
+            </el-form-item>
+          </el-form>
+          <div class="gamepad-grid">
+            <div v-for="(label, index) in gamepadButtonLabels" :key="index" class="gamepad-row">
+              <span>{{ label() }}</span>
+              <el-select :model-value="gamepadActionValue(Number(index))" @change="(v: string) => changeGamepadAction(Number(index), v)">
+                <el-option v-for="option in gamepadActionOptions" :key="option.value" :value="option.value" :label="t(option.labelKey)" />
+              </el-select>
+            </div>
+          </div>
+          <div class="switch-line">
+            <el-switch v-model="settings.gamepad.leftStickAsArrows" />
+            <span>{{ t('settings.gamepadLeftStick') }}</span>
+          </div>
+          <div class="switch-line">
+            <el-switch v-model="settings.gamepad.rightStickAsMouse" />
+            <span>{{ t('settings.gamepadRightStick') }}</span>
+          </div>
+          <el-button size="small" @click="resetGamepadMapping">{{ t('settings.gamepadReset') }}</el-button>
+        </el-card>
 
-      <label class="label" for="turn-url">{{ t('settings.turnLabel') }}</label>
-      <div class="row">
-        <input
-          id="turn-url"
-          v-model="turnUrls"
-          class="input mono"
-          placeholder="turn:turn.example.com:3478"
-        />
-      </div>
-      <div class="row">
-        <input v-model="turnUsername" class="input" :placeholder="t('settings.turnUsername')" />
-        <input v-model="turnCredential" class="input" type="password" :placeholder="t('settings.turnCredential')" />
-      </div>
-      <p class="hint">{{ t('settings.turnHint') }}</p>
-      <button class="btn btn-sm" @click="settings.resetConnection()">{{ t('settings.resetConnection') }}</button>
-    </section>
+        <!-- 连接 -->
+        <el-card v-show="activeTab === 'connection'" shadow="never" class="section">
+          <template #header>{{ t('settings.sectionConnection') }}</template>
+          <el-form label-position="top">
+            <el-form-item :label="t('settings.pathLabel')">
+              <el-select v-model="settings.connection.preference" style="width: 220px">
+                <el-option v-for="option in preferenceOptions" :key="option.value" :value="option.value" :label="t(option.labelKey)" />
+              </el-select>
+            </el-form-item>
+          </el-form>
+          <p class="hint">{{ t('settings.prefHint') }}</p>
+          <el-form label-position="top">
+            <el-form-item :label="t('settings.iceLabel')">
+              <el-select v-model="settings.connection.icePolicy" style="width: 220px">
+                <el-option value="all" :label="t('settings.iceAll')" />
+                <el-option value="relay" :label="t('settings.iceRelay')" />
+              </el-select>
+            </el-form-item>
+          </el-form>
+          <p class="hint">{{ t('settings.iceHint') }}</p>
+          <el-form label-position="top">
+            <el-form-item :label="t('settings.turnLabel')">
+              <el-input v-model="turnUrls" class="mono-input" placeholder="turn:turn.example.com:3478" style="max-width: 380px" />
+            </el-form-item>
+          </el-form>
+          <div class="row">
+            <el-input v-model="turnUsername" :placeholder="t('settings.turnUsername')" style="max-width: 220px" />
+            <el-input v-model="turnCredential" type="password" show-password :placeholder="t('settings.turnCredential')" style="max-width: 220px" />
+          </div>
+          <p class="hint">{{ t('settings.turnHint') }}</p>
+          <el-button size="small" @click="settings.resetConnection()">{{ t('settings.resetConnection') }}</el-button>
+        </el-card>
 
-    <section v-show="activeTab === 'connection'" class="card section">
-      <h2>{{ t('settings.sectionQuality') }}</h2>
-      <label class="switch-row">
-        <input v-model="settings.quality.enabled" type="checkbox" />
-        <span>{{ t('settings.qualityEnable') }}</span>
-      </label>
-      <label class="label" for="quality-profile">{{ t('settings.qualityProfileLabel') }}</label>
-      <select id="quality-profile" v-model="settings.quality.profile" class="input">
-        <option value="smooth">{{ t('settings.profileSmooth') }}</option>
-        <option value="balanced">{{ t('settings.profileBalanced') }}</option>
-        <option value="sharp">{{ t('settings.profileSharp') }}</option>
-        <option value="ultra">{{ t('settings.profileUltra') }}</option>
-      </select>
-      <p class="hint">
-        {{ t('settings.qualityHint') }}
-      </p>
-    </section>
+        <el-card v-show="activeTab === 'connection'" shadow="never" class="section">
+          <template #header>{{ t('settings.sectionQuality') }}</template>
+          <div class="switch-line">
+            <el-switch v-model="settings.quality.enabled" />
+            <span>{{ t('settings.qualityEnable') }}</span>
+          </div>
+          <el-form label-position="top">
+            <el-form-item :label="t('settings.qualityProfileLabel')">
+              <el-select v-model="settings.quality.profile" style="width: 220px">
+                <el-option value="smooth" :label="t('settings.profileSmooth')" />
+                <el-option value="balanced" :label="t('settings.profileBalanced')" />
+                <el-option value="sharp" :label="t('settings.profileSharp')" />
+                <el-option value="ultra" :label="t('settings.profileUltra')" />
+              </el-select>
+            </el-form-item>
+          </el-form>
+          <p class="hint">{{ t('settings.qualityHint') }}</p>
+        </el-card>
 
-    <section v-show="activeTab === 'connection'" class="card section">
-      <h2>{{ t('settings.sectionSignaling') }}</h2>
-      <div class="row">
-        <label class="hint">
-          <input type="radio" name="signaling-mode" value="auto" v-model="settings.signalingMode" />
-          {{ t('settings.signalingAuto') }}
-        </label>
-        <label class="hint">
-          <input type="radio" name="signaling-mode" value="manual" v-model="settings.signalingMode" />
-          {{ t('settings.signalingManual') }}
-        </label>
-      </div>
-      <p v-if="settings.signalingMode === 'auto'" class="hint">{{ embeddedText }}</p>
-      <p class="hint">{{ t('settings.signalingRemoteHint') }}</p>
-      <label class="label" for="server-url">{{ t('settings.serverUrlLabel') }}</label>
-      <div class="row">
-        <input
-          id="server-url"
-          v-model="serverUrl"
-          class="input mono"
-          placeholder="ws://127.0.0.1:7480"
-          :disabled="settings.signalingMode === 'auto'"
-        />
-        <button class="btn" :disabled="settings.signalingMode === 'auto'" @click="applyServerUrl">
-          {{ t('settings.applyServerUrl') }}
-        </button>
-      </div>
+        <el-card v-show="activeTab === 'connection'" shadow="never" class="section">
+          <template #header>{{ t('settings.sectionSignaling') }}</template>
+          <el-radio-group v-model="settings.signalingMode">
+            <el-radio value="auto">{{ t('settings.signalingAuto') }}</el-radio>
+            <el-radio value="manual">{{ t('settings.signalingManual') }}</el-radio>
+          </el-radio-group>
+          <p v-if="settings.signalingMode === 'auto'" class="hint">{{ embeddedText }}</p>
+          <p class="hint">{{ t('settings.signalingRemoteHint') }}</p>
+          <el-form label-position="top">
+            <el-form-item :label="t('settings.serverUrlLabel')">
+              <div class="row">
+                <el-input
+                  v-model="serverUrl"
+                  class="mono-input"
+                  placeholder="ws://127.0.0.1:7480"
+                  :disabled="settings.signalingMode === 'auto'"
+                  style="max-width: 340px"
+                />
+                <el-button :disabled="settings.signalingMode === 'auto'" @click="applyServerUrl">{{ t('settings.applyServerUrl') }}</el-button>
+              </div>
+            </el-form-item>
+            <el-form-item :label="t('settings.accessTokenLabel')">
+              <el-input
+                v-model="serverToken"
+                class="mono-input"
+                type="password"
+                show-password
+                autocomplete="off"
+                placeholder="ORANGE_ACCESS_TOKEN"
+                style="max-width: 340px"
+              />
+            </el-form-item>
+            <el-form-item :label="t('settings.groupLabel')">
+              <div class="row">
+                <el-input v-model="serverGroup" class="mono-input" maxlength="64" placeholder="default" style="max-width: 220px" />
+                <el-button @click="applyServerCredentials">{{ t('settings.applyCredentials') }}</el-button>
+                <el-tag v-if="credentialSaved" type="success">{{ t('settings.applied') }}</el-tag>
+              </div>
+            </el-form-item>
+          </el-form>
+          <p class="hint">{{ t('settings.signalingHint') }}</p>
+        </el-card>
 
-      <label class="label" for="server-token">{{ t('settings.accessTokenLabel') }}</label>
-      <div class="row">
-        <input
-          id="server-token"
-          v-model="serverToken"
-          class="input mono"
-          type="password"
-          autocomplete="off"
-          placeholder="ORANGE_ACCESS_TOKEN"
-        />
-      </div>
-      <label class="label" for="server-group">{{ t('settings.groupLabel') }}</label>
-      <div class="row">
-        <input id="server-group" v-model="serverGroup" class="input mono" maxlength="64" placeholder="default" />
-        <button class="btn" @click="applyServerCredentials">{{ t('settings.applyCredentials') }}</button>
-        <span v-if="credentialSaved" class="hint">{{ t('settings.applied') }}</span>
-      </div>
-      <p class="hint">
-        {{ t('settings.signalingHint') }}
-      </p>
-    </section>
+        <el-card v-show="activeTab === 'connection'" shadow="never" class="section">
+          <template #header>{{ t('settings.sectionTunnel') }}</template>
+          <p class="hint">{{ t('settings.tunnelHint') }}</p>
+          <el-form label-position="top">
+            <el-form-item :label="t('settings.tunnelHostnameLabel')">
+              <div class="row">
+                <el-input
+                  v-model="tunnelHostname"
+                  class="mono-input"
+                  placeholder="desk.example.com"
+                  :disabled="tunnelBusy || tunnelStatus?.phase === 'running'"
+                  style="max-width: 340px"
+                />
+                <el-button
+                  v-if="tunnelStatus?.phase !== 'running'"
+                  type="primary"
+                  :loading="tunnelBusy"
+                  :disabled="!tunnelHostname.trim()"
+                  @click="startTunnel"
+                >
+                  {{ t('settings.tunnelStart') }}
+                </el-button>
+                <el-button v-else @click="stopTunnel">{{ t('settings.tunnelStop') }}</el-button>
+              </div>
+            </el-form-item>
+          </el-form>
+          <el-alert
+            :title="tunnelStatusText"
+            :type="tunnelStatus?.phase === 'running' ? 'success' : tunnelStatus?.phase === 'error' ? 'error' : 'info'"
+            :closable="false"
+            show-icon
+          />
+        </el-card>
 
-    <section v-show="activeTab === 'connection'" class="card section">
-      <h2>{{ t('settings.sectionTunnel') }}</h2>
-      <p class="hint">{{ t('settings.tunnelHint') }}</p>
-      <label class="label" for="tunnel-hostname">{{ t('settings.tunnelHostnameLabel') }}</label>
-      <div class="row">
-        <input
-          id="tunnel-hostname"
-          v-model="tunnelHostname"
-          class="input mono"
-          placeholder="desk.example.com"
-          :disabled="tunnelBusy || tunnelStatus?.phase === 'running'"
-        />
-        <button
-          v-if="tunnelStatus?.phase !== 'running'"
-          class="btn btn-primary"
-          :disabled="tunnelBusy || !tunnelHostname.trim()"
-          @click="startTunnel"
-        >
-          {{ t('settings.tunnelStart') }}
-        </button>
-        <button v-else class="btn" @click="stopTunnel">{{ t('settings.tunnelStop') }}</button>
-      </div>
-      <p class="hint" :class="{ 'tunnel-running': tunnelStatus?.phase === 'running' }">{{ tunnelStatusText }}</p>
-    </section>
+        <!-- 系统 -->
+        <el-card v-show="activeTab === 'system'" shadow="never" class="section">
+          <template #header>{{ t('settings.sectionLanguage') }}</template>
+          <el-form label-position="top">
+            <el-form-item :label="t('settings.languageLabel')">
+              <el-select :model-value="languageSetting()" style="width: 220px" @change="onLanguageChange">
+                <el-option v-for="option in languageOptions" :key="option.value" :value="option.value" :label="t(option.labelKey)" />
+              </el-select>
+            </el-form-item>
+          </el-form>
+        </el-card>
 
-    <section v-show="activeTab === 'system'" class="card section">
-      <h2>{{ t('settings.sectionLanguage') }}</h2>
-      <label class="label" for="language-select">{{ t('settings.languageLabel') }}</label>
-      <select id="language-select" class="input" :value="languageSetting()" @change="changeLanguage">
-        <option v-for="option in languageOptions" :key="option.value" :value="option.value">
-          {{ t(option.labelKey) }}
-        </option>
-      </select>
-    </section>
-
-    <section v-show="activeTab === 'system'" class="card section">
-      <h2>{{ t('settings.sectionUpdate') }}</h2>
-      <p class="hint">{{ t('settings.updateCurrent', { version: updateState.currentVersion }) }}</p>
-      <div class="row">
-        <button
-          class="btn"
-          :disabled="!updateState.enabled || updateState.phase === 'checking' || updateState.phase === 'downloading'"
-          @click="checkUpdate"
-        >
-          {{ t('settings.updateCheck') }}
-        </button>
-        <button v-if="updateState.phase === 'downloaded'" class="btn primary" @click="installUpdate">
-          {{ t('settings.updateInstall') }}
-        </button>
-      </div>
-      <p class="hint">{{ updateText }}</p>
-      <label class="label" for="update-feed">{{ t('settings.updateFeedLabel') }}</label>
-      <div class="row">
-        <input
-          id="update-feed"
-          class="input mono"
-          v-model="updateFeed"
-          :placeholder="t('settings.updateFeedPlaceholder')"
-        />
-        <button class="btn btn-sm" @click="saveUpdateFeed">{{ t('settings.updateFeedSave') }}</button>
-      </div>
-      <p class="hint">{{ t('settings.updateFeedHint') }}</p>
-      <p v-if="updateFeedMessage" class="hint">{{ updateFeedMessage }}</p>
-    </section>
+        <el-card v-show="activeTab === 'system'" shadow="never" class="section">
+          <template #header>{{ t('settings.sectionUpdate') }}</template>
+          <p class="hint">{{ t('settings.updateCurrent', { version: updateState.currentVersion }) }}</p>
+          <div class="row">
+            <el-button
+              :disabled="!updateState.enabled || updateState.phase === 'checking' || updateState.phase === 'downloading'"
+              @click="checkUpdate"
+            >
+              {{ t('settings.updateCheck') }}
+            </el-button>
+            <el-button v-if="updateState.phase === 'downloaded'" type="primary" @click="installUpdate">
+              {{ t('settings.updateInstall') }}
+            </el-button>
+          </div>
+          <p class="hint">{{ updateText }}</p>
+          <el-form label-position="top">
+            <el-form-item :label="t('settings.updateFeedLabel')">
+              <div class="row">
+                <el-input v-model="updateFeed" class="mono-input" :placeholder="t('settings.updateFeedPlaceholder')" style="max-width: 380px" />
+                <el-button size="small" @click="saveUpdateFeed">{{ t('settings.updateFeedSave') }}</el-button>
+              </div>
+            </el-form-item>
+          </el-form>
+          <p class="hint">{{ t('settings.updateFeedHint') }}</p>
+          <el-alert v-if="updateFeedMessage" :title="updateFeedMessage" type="info" :closable="false" show-icon class="msg-alert" />
+        </el-card>
       </div>
     </div>
   </div>
 </template>
 
 <style scoped>
+.settings-page {
+  max-width: 860px;
+}
+
 .settings-layout {
   display: grid;
-  grid-template-columns: 168px minmax(0, 1fr);
+  grid-template-columns: 176px minmax(0, 1fr);
   gap: 20px;
   align-items: start;
 }
@@ -868,29 +865,23 @@ onBeforeUnmount(() => {
 .settings-nav {
   position: sticky;
   top: 16px;
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
+  border-right: 0;
+  border-radius: var(--radius);
+  background: var(--surface);
+  border: 1px solid var(--border);
   padding: 8px;
+  box-shadow: var(--shadow-sm);
 }
 
-.settings-nav-item {
-  padding: 9px 14px;
-  border: 0;
+.settings-nav :deep(.el-menu-item) {
+  height: 38px;
+  line-height: 38px;
   border-radius: 8px;
-  background: transparent;
+  margin-bottom: 4px;
   color: var(--text-muted);
-  font-size: 13px;
-  text-align: left;
-  cursor: pointer;
 }
 
-.settings-nav-item:hover {
-  background: var(--surface-soft);
-  color: var(--text);
-}
-
-.settings-nav-item.active {
+.settings-nav :deep(.el-menu-item.is-active) {
   background: var(--primary);
   color: #fff;
   font-weight: 600;
@@ -900,15 +891,50 @@ onBeforeUnmount(() => {
   min-width: 0;
 }
 
-.tunnel-running {
-  color: #16a34a;
-  font-weight: 600;
+.section {
+  margin-bottom: 16px;
+}
+
+.section .hint {
+  margin: 8px 0 12px;
+}
+
+.row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.switch-line {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 12px;
+  font-size: 14px;
+}
+
+.status-line {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 12px 0;
+  font-size: 13px;
+  color: var(--text-muted);
+}
+
+.status-line strong {
+  color: var(--text);
+}
+
+.msg-alert {
+  margin: 10px 0;
 }
 
 .gamepad-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 8px 18px;
+  gap: 10px 18px;
   margin: 12px 0;
 }
 
@@ -924,138 +950,12 @@ onBeforeUnmount(() => {
   font-size: 12px;
 }
 
-.gamepad-row .input {
+.gamepad-row .el-select {
   flex: 1;
   min-width: 0;
 }
-</style>
 
-<style scoped>
-.settings-page {
-  max-width: 820px;
-}
-
-.section {
-  margin-bottom: 16px;
-  padding: 22px 26px;
-}
-
-.section h2 {
-  margin: 0 0 20px;
-  font-size: 15px;
-}
-
-.row {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  margin-bottom: 10px;
-}
-
-.section .hint {
-  margin: 8px 0 0;
-}
-
-.access-state {
-  margin: 14px 0 16px;
-  font-size: 13px;
-  color: var(--text-muted);
-}
-
-.access-state strong {
-  color: var(--text);
-}
-
-.audit-list {
-  margin: 12px 0 0;
-  padding: 0;
-  list-style: none;
-  max-height: 320px;
-  overflow-y: auto;
-  font-size: 12px;
-}
-
-.audit-list li {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-  padding: 7px 6px;
-  margin: 0 -6px;
-  border-radius: 6px;
-  border-bottom: 1px solid var(--border);
-}
-
-.audit-list li:hover {
-  background: var(--surface-soft);
-}
-
-.audit-time {
-  color: var(--text-muted);
-  white-space: nowrap;
-}
-
-.audit-subject {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  max-width: 260px;
-}
-
-.audit-detail {
-  color: var(--text-muted);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  max-width: 320px;
-}
-
-/* 开关行：原生 checkbox 经 appearance:none 重绘为 iOS 风格滑动开关。 */
-.switch-row {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  margin-bottom: 16px;
-  font-size: 14px;
-  cursor: pointer;
-  user-select: none;
-}
-
-.switch-row input[type='checkbox'] {
-  position: relative;
-  width: 36px;
-  height: 20px;
-  flex: none;
-  margin: 0;
-  border: none;
-  border-radius: 999px;
-  background: #d3d8e0;
-  appearance: none;
-  cursor: pointer;
-  transition: background 0.15s;
-}
-
-.switch-row input[type='checkbox']::before {
-  content: '';
-  position: absolute;
-  top: 2px;
-  left: 2px;
-  width: 16px;
-  height: 16px;
-  border-radius: 50%;
-  background: #fff;
-  box-shadow: 0 1px 2px rgba(16, 24, 40, 0.25);
-  transition: transform 0.15s;
-}
-
-.switch-row input[type='checkbox']:checked {
-  background: var(--primary);
-}
-
-.switch-row input[type='checkbox']:checked::before {
-  transform: translateX(16px);
-}
-
-select.input {
-  cursor: pointer;
+.audit-table {
+  margin-top: 12px;
 }
 </style>

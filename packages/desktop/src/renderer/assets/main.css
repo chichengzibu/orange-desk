@@ -276,3 +276,33 @@ body.session-fullscreen .app-main {
   color: var(--text);
   font-size: 15px;
 }
+
+/* Element Plus 主题对齐：品牌橙 + 现有圆角/字体，保持全应用视觉统一。 */
+:root {
+  --el-color-primary: #f97316;
+  --el-color-primary-light-3: #fb923c;
+  --el-color-primary-light-5: #fdba74;
+  --el-color-primary-light-7: #fed7aa;
+  --el-color-primary-light-8: #ffedd5;
+  --el-color-primary-light-9: #fff4ea;
+  --el-color-primary-dark-2: #c2410c;
+  --el-border-radius-base: 8px;
+  --el-border-radius-small: 6px;
+  --el-font-family: 'Segoe UI', 'Microsoft YaHei', 'PingFang SC', sans-serif;
+  --el-bg-color: #ffffff;
+  --el-bg-color-page: #f5f6f8;
+  --el-fill-color-blank: #ffffff;
+  --el-text-color-primary: #1a1d23;
+  --el-text-color-regular: #3d4350;
+  --el-text-color-secondary: #697080;
+  --el-border-color: #e7e9ee;
+  --el-border-color-light: #eef0f4;
+}
+.el-card { border-radius: var(--radius); }
+.el-card__header { padding: 16px 20px 0; border-bottom: 0; font-weight: 600; font-size: 15px; }
+.el-card__body { padding: 16px 20px 20px; }
+.settings-page .el-form-item { margin-bottom: 14px; }
+.settings-page .el-form-item__label { color: var(--text-muted); font-weight: 500; }
+.settings-page .el-input { max-width: 100%; }
+.settings-page .el-input.mono-input .el-input__inner,
+.settings-page .el-select.mono-select .el-select__selected-item { font-family: 'Cascadia Code', Consolas, monospace; letter-spacing: 0.04em; }

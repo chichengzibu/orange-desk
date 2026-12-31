@@ -4,7 +4,11 @@ import AppHeader from './components/AppHeader.vue'
 import { useDeviceStore } from './stores/device'
 import { useSessionStore } from './stores/session'
 import { useSettingsStore } from './stores/settings'
-import { syncLocaleToMain, t } from '@/i18n'
+import { resolvedLocale, syncLocaleToMain, t } from '@/i18n'
+import zhCn from 'element-plus/es/locale/lang/zh-cn'
+import en from 'element-plus/es/locale/lang/en'
+
+const elementLocale = computed(() => (resolvedLocale.value === 'zh-CN' ? zhCn : en))
 
 const deviceStore = useDeviceStore()
 const sessionStore = useSessionStore()
@@ -27,6 +31,7 @@ onMounted(() => {
 </script>
 
 <template>
+  <el-config-provider :locale="elementLocale">
   <div class="app-shell">
     <AppHeader />
     <main class="app-main">
@@ -54,6 +59,7 @@ onMounted(() => {
       <span>{{ deviceStore.wakeNotice }}</span>
     </div>
   </div>
+  </el-config-provider>
 </template>
 
 <style scoped>
