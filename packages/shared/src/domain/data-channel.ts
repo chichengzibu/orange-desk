@@ -149,7 +149,7 @@ export type DataChannelMessage =
    * 会话中切换画质档位（对标 UU 清晰度选择）：控制端选择后通知被控端，
    * 被控端以该档位为基准继续自适应（拥塞仍会临时降档）。
    */
-  | { kind: 'quality-set'; profile: QualityProfile }
+  | { kind: 'quality-set'; profile: QualityProfile; resolutionCap?: number; adaptive?: boolean }
   /**
    * 会话中切换显示器（对标 UU「会话中切屏」）：控制端请求被控端回报
    * 显示器列表，选定后请求被控端把采集源切到那块屏幕。

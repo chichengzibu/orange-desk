@@ -201,6 +201,13 @@ function onSelectDisplay(sourceId: string): void {
 
 /** 快捷按键面板（对标 UU 工具栏快捷发送）：把常用组合键按序发到被控端。 */
 const shortcutsOpen = ref(false)
+const qualityPanelOpen = ref(false)
+const qualityProfileOptions = computed(() => [
+  { label: t('session.profileSmooth'), value: 'smooth' },
+  { label: t('session.profileBalanced'), value: 'balanced' },
+  { label: t('session.profileSharp'), value: 'sharp' },
+  { label: t('session.profileUltra'), value: 'ultra' },
+])
 const shortcutPresets = [
   {
     labelKey: 'session.shortcutWin' as MessageKey,
@@ -746,93 +753,122 @@ onUnmounted(() => {
 
       <div class="toolbar card">
         <input ref="fileInput" class="visually-hidden" type="file" @change="onFilePicked" />
-        <button class="btn btn-sm" :disabled="!isConnected" @click="fileInput?.click()">{{ t('session.sendFile') }}</button>
-        <button class="btn btn-sm" @click="toggleFullscreen">
-          {{ fullscreen ? t('session.exitFullscreen') : t('session.enterFullscreen') }}
-        </button>
-        <select
-          class="input quality-select"
-          :value="sessionStore.qualityProfile"
-          :disabled="!isConnected"
-          :title="t('session.qualityLabel')"
-          @change="sessionStore.setQualityProfile(($event.target as HTMLSelectElement).value as QualityProfile)"
-        >
-          <option value="smooth">{{ t('session.profileSmooth') }}</option>
-          <option value="balanced">{{ t('session.profileBalanced') }}</option>
-          <option value="sharp">{{ t('session.profileSharp') }}</option>
-          <option value="ultra">{{ t('session.profileUltra') }}</option>
-        </select>
-        <button
-          v-if="sessionStore.connectionMode === 'relay' && isController"
-          class="btn btn-sm"
-          :disabled="sessionStore.upgrading"
-          @click="sessionStore.retryDirect()"
-        >
-          {{ sessionStore.upgrading ? t('session.directRetrying') : t('session.tryDirect') }}
-        </button>
-        <template v-if="isController">
-          <button
-            v-if="sessionStore.connectionMode === 'p2p'"
-            class="btn btn-sm"
+        <el-button-group>
+          <el-button size="small" :disabled="!isConnected" @click="fileInput?.click()">{{ t('session.sendFile') }}</el-button>
+          <el-button size="small" @click="toggleFullscreen">
+            {{ fullscreen ? t('session.exitFullscreen') : t('session.enterFullscreen') }}
+          </el-button>
+          <el-button
+            v-if="sessionStore.connectionMode === 'p2p' && isController"
+            size="small"
             :disabled="!isConnected"
             @click="togglePointerLock"
           >
             {{ pointerLocked ? t('session.exitPointerLock') : t('session.enterPointerLock') }}
-          </button>
-          <button class="btn btn-sm" :disabled="!isConnected" @click="onSendSas">
-            {{ t('session.sendSas') }}
-          </button>
-          <button class="btn btn-sm" :disabled="!isConnected" @click="toggleRemoteFs">
-            {{ remoteFsOpen ? t('session.remoteFsHide') : t('session.remoteFs') }}
-          </button>
-          <button class="btn btn-sm" :disabled="!isConnected" @click="onScreenshot">
-            {{ t('session.screenshot') }}
-          </button>
-          <button class="btn btn-sm" :disabled="!isConnected" @click="onToggleDisplayPanel">
-            {{ t('session.switchDisplay') }}
-          </button>
-          <button class="btn btn-sm" :disabled="!isConnected" @click="onTogglePowerPanel">
-            {{ t('session.power') }}
-          </button>
-          <button class="btn btn-sm" :disabled="!isConnected" @click="shortcutsOpen = !shortcutsOpen">
-            {{ t('session.shortcuts') }}
-          </button>
-          <span v-if="sasNotice" class="toolbar-hint">{{ sasNotice }}</span>
-          <span v-if="powerNotice" class="toolbar-hint">{{ powerNotice }}</span>
-          <span v-if="screenshotNotice" class="toolbar-hint">{{ screenshotNotice }}</span>
-          <button
-            class="btn btn-sm"
+          </el-button>
+          <el-button
+            v-if="isController"
+            size="small"
+            :type="qualityPanelOpen ? 'primary' : undefined"
             :disabled="!isConnected"
-            @click="sessionStore.remoteVolume = sessionStore.remoteVolume === 0 ? 1 : 0"
+            @click="qualityPanelOpen = !qualityPanelOpen"
           >
-            {{ sessionStore.remoteVolume === 0 ? t('session.restoreAudio') : t('session.muteAudio') }}
-          </button>
-          <input
-            class="volume-slider"
-            type="range"
-            min="0"
-            max="100"
-            :value="Math.round(sessionStore.remoteVolume * 100)"
-            :disabled="!isConnected"
-            @input="sessionStore.remoteVolume = Number(($event.target as HTMLInputElement).value) / 100"
-          />
-        </template>
+            {{ t('session.qualityPanel') }}
+          </el-button>
+          <el-popover v-if="isController" placement="top" :width="230" trigger="click">
+            <div class="tool-menu">
+              <el-button size="small" :disabled="!isConnected" @click="onScreenshot">{{ t('session.screenshot') }}</el-button>
+              <el-button size="small" :disabled="!isConnected" @click="onSendSas">{{ t('session.sendSas') }}</el-button>
+              <el-button size="small" :disabled="!isConnected" @click="onToggleDisplayPanel">{{ t('session.switchDisplay') }}</el-button>
+              <el-button size="small" :disabled="!isConnected" @click="toggleRemoteFs">
+                {{ remoteFsOpen ? t('session.remoteFsHide') : t('session.remoteFs') }}
+              </el-button>
+              <el-button size="small" :disabled="!isConnected" @click="shortcutsOpen = !shortcutsOpen">{{ t('session.shortcuts') }}</el-button>
+              <el-button size="small" :disabled="!isConnected" @click="onTogglePowerPanel">{{ t('session.power') }}</el-button>
+              <el-button size="small" :disabled="!isConnected" @click="chatOpen = !chatOpen">
+                {{ chatOpen ? t('session.chatHide') : t('session.chat') }}
+              </el-button>
+            </div>
+            <template #reference>
+              <el-button size="small" :disabled="!isConnected">{{ t('session.tools') }}</el-button>
+            </template>
+          </el-popover>
+          <el-button
+            v-if="sessionStore.connectionMode === 'relay' && isController"
+            size="small"
+            :disabled="sessionStore.upgrading"
+            @click="sessionStore.retryDirect()"
+          >
+            {{ sessionStore.upgrading ? t('session.directRetrying') : t('session.tryDirect') }}
+          </el-button>
+        </el-button-group>
+        <span v-if="sasNotice" class="toolbar-hint">{{ sasNotice }}</span>
+        <span v-if="powerNotice" class="toolbar-hint">{{ powerNotice }}</span>
+        <span v-if="screenshotNotice" class="toolbar-hint">{{ screenshotNotice }}</span>
         <template v-if="!isController">
-          <button class="btn btn-sm" @click="togglePrivacy">
-            {{ privacyOn ? t('session.privacyOff') : t('session.privacyOn') }}
-          </button>
-          <button class="btn btn-sm" @click="screenOffNow">
-            {{ t('session.screenOffNow') }}
-          </button>
+          <div class="switch-line">
+            <el-switch :model-value="privacyOn" @change="togglePrivacy" />
+            <span>{{ privacyOn ? t('session.privacyOff') : t('session.privacyOn') }}</span>
+          </div>
+          <el-button size="small" @click="screenOffNow">{{ t('session.screenOffNow') }}</el-button>
           <span class="toolbar-hint">
             {{ sessionStore.audioCaptured ? t('session.audioShared') : t('session.audioNotCaptured') }}
           </span>
         </template>
         <span v-else class="toolbar-hint">{{ t('session.encryptedChannelHint') }}</span>
-        <button class="btn btn-sm" :disabled="!isConnected" @click="chatOpen = !chatOpen">
-          {{ chatOpen ? t('session.chatHide') : t('session.chat') }}
-        </button>
       </div>
+
+      <section v-if="qualityPanelOpen && isController" class="quality-panel card">
+        <div class="quality-panel-head">
+          <strong>{{ t('session.qualityPanel') }}</strong>
+          <span class="toolbar-hint">{{ adaptiveLabel }}</span>
+        </div>
+        <div class="quality-panel-row">
+          <span class="quality-panel-label">{{ t('session.qualityLabel') }}</span>
+          <el-segmented
+            :model-value="sessionStore.qualityProfile"
+            :options="qualityProfileOptions"
+            :disabled="!isConnected"
+            @change="(value: string) => sessionStore.setQualitySettings({ profile: value as QualityProfile })"
+          />
+        </div>
+        <div class="quality-panel-row">
+          <span class="quality-panel-label">{{ t('session.resolutionLabel') }}</span>
+          <el-select
+            :model-value="sessionStore.qualityResolutionCap"
+            style="width: 180px"
+            :disabled="!isConnected"
+            @change="(value: number) => sessionStore.setQualitySettings({ resolutionCap: value })"
+          >
+            <el-option :value="0" :label="t('session.resNative')" />
+            <el-option :value="1920" label="1920" />
+            <el-option :value="1280" label="1280" />
+            <el-option :value="960" label="960" />
+          </el-select>
+        </div>
+        <div class="quality-panel-row">
+          <span class="quality-panel-label">{{ t('session.adaptiveLabel') }}</span>
+          <el-switch
+            :model-value="sessionStore.qualityAdaptiveEnabled"
+            :disabled="!isConnected"
+            @change="(value: boolean) => sessionStore.setQualitySettings({ adaptive: value })"
+          />
+          <span class="toolbar-hint">{{ t('session.adaptiveHint') }}</span>
+        </div>
+        <div class="quality-panel-row">
+          <span class="quality-panel-label">{{ t('session.volumeLabel') }}</span>
+          <el-button size="small" :disabled="!isConnected" @click="sessionStore.remoteVolume = sessionStore.remoteVolume === 0 ? 1 : 0">
+            {{ sessionStore.remoteVolume === 0 ? t('session.restoreAudio') : t('session.muteAudio') }}
+          </el-button>
+          <el-slider
+            style="max-width: 220px"
+            :model-value="Math.round(sessionStore.remoteVolume * 100)"
+            :disabled="!isConnected"
+            @change="(value: number) => (sessionStore.remoteVolume = value / 100)"
+          />
+        </div>
+        <p class="toolbar-hint">{{ qualityText }}</p>
+      </section>
 
       <section v-if="chatOpen" class="chat card">
         <div class="chat-list">
@@ -1388,5 +1424,44 @@ onUnmounted(() => {
   border-radius: 999px;
   background: var(--primary);
   transition: width 0.15s;
+}
+
+.tool-menu {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.quality-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 18px 20px;
+}
+
+.quality-panel-head {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.quality-panel-row {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  flex-wrap: wrap;
+}
+
+.quality-panel-label {
+  flex: 0 0 96px;
+  color: var(--text-muted);
+  font-size: 13px;
+}
+
+.switch-line {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
 }
 </style>

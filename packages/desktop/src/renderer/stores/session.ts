@@ -1,5 +1,5 @@
 import { defineStore } from 'pinia'
-import { ref, shallowRef, watch } from 'vue'
+import { computed, ref, shallowRef, watch } from 'vue'
 import {
   AdaptiveQualityController,
   allowsDirect,
@@ -92,6 +92,13 @@ export const useSessionStore = defineStore('session', () => {
   const qualityLevel = ref(1)
   /** 会话中用户选择的画质档位（对标 UU 清晰度选择）；双端各自维护显示值。 */
   const qualityProfile = ref<QualityProfile>(useSettingsStore().quality.profile)
+  /** Session resolution cap (0 = native); controller choice applies live on host. */
+  const qualityResolutionCap = ref(0)
+  /** Session adaptive override (null = follow global setting). */
+  const qualityAdaptiveOverride = ref<boolean | null>(null)
+  const qualityAdaptiveEnabled = computed(
+    () => qualityAdaptiveOverride.value ?? useSettingsStore().quality.enabled,
+  )
   const securityCode = ref<string | null>(null)
   const encrypted = ref(false)
   const upgrading = ref(false)
@@ -130,6 +137,8 @@ export const useSessionStore = defineStore('session', () => {
   let lastTargetsKey = ''
   /** 被控端会话级画质基准：控制端经数据通道切换后覆盖设置页偏好，会话结束清空。 */
   let qualityOverride: QualityProfile | null = null
+  let qualityResolutionOverride: number | null = null
+  let qualityAdaptive: boolean | null = null
   /** 加密就绪时数据通道可能尚未绑定，等绑定完成后再交换长期信任密钥。 */
   let pendingTrustGrant = false
   let fallbackTimer: number | null = null
@@ -308,7 +317,11 @@ export const useSessionStore = defineStore('session', () => {
     hostDisplays.value = []
     fsNotice.value = ''
     qualityOverride = null
+    qualityResolutionOverride = null
+    qualityAdaptive = null
     qualityProfile.value = useSettingsStore().quality.profile
+    qualityResolutionCap.value = 0
+    qualityAdaptiveOverride.value = null
   }
 
   function fail(message: string): void {
@@ -478,6 +491,14 @@ export const useSessionStore = defineStore('session', () => {
         if (role.value === 'host' && QUALITY_PROFILES.includes(message.profile)) {
           qualityProfile.value = message.profile
           qualityOverride = message.profile
+          if (typeof message.resolutionCap === 'number') {
+            qualityResolutionCap.value = message.resolutionCap
+            qualityResolutionOverride = message.resolutionCap
+          }
+          if (typeof message.adaptive === 'boolean') {
+            qualityAdaptiveOverride.value = message.adaptive
+            qualityAdaptive = message.adaptive
+          }
           applyQualityProfile()
         }
         break
@@ -586,7 +607,11 @@ export const useSessionStore = defineStore('session', () => {
 
   // ---------- 连接质量与自适应画质 ----------
 
-  function applyQualityTargets(targets: QualityTargets): void {
+  function applyQualityTargets(rawTargets: QualityTargets): void {
+    const targets: QualityTargets =
+      qualityResolutionOverride && qualityResolutionOverride > 0
+        ? { ...rawTargets, maxWidth: Math.min(rawTargets.maxWidth, qualityResolutionOverride) }
+        : rawTargets
     qualityTargets.value = targets
     qualityLevel.value = qualityController.currentLevel
     const key = `${targets.fps}|${targets.jpegQuality}|${targets.maxWidth}|${targets.maxBitrateKbps}`
@@ -604,19 +629,46 @@ export const useSessionStore = defineStore('session', () => {
   /** 以当前档位为基准重算并立即应用画质目标（切换档位时调用）。 */
   function applyQualityProfile(): void {
     const base = useSettingsStore().quality
-    qualityController.setConfig({ ...base, profile: qualityProfile.value })
+    qualityController.setConfig({
+      ...base,
+      profile: qualityProfile.value,
+      ...(qualityAdaptive !== null ? { enabled: qualityAdaptive } : {}),
+    })
     applyQualityTargets(qualityController.update(quality.value))
   }
 
   /** 切换画质档位：被控端本地立即生效；控制端经数据通道通知被控端执行。 */
-  function setQualityProfile(profile: QualityProfile): void {
-    qualityProfile.value = profile
+  function setQualitySettings(next: {
+    profile?: QualityProfile
+    resolutionCap?: number
+    adaptive?: boolean
+  }): void {
+    if (next.profile) {
+      qualityProfile.value = next.profile
+      qualityOverride = next.profile
+    }
+    if (typeof next.resolutionCap === 'number') {
+      qualityResolutionCap.value = next.resolutionCap
+      qualityResolutionOverride = next.resolutionCap
+    }
+    if (typeof next.adaptive === 'boolean') {
+      qualityAdaptiveOverride.value = next.adaptive
+      qualityAdaptive = next.adaptive
+    }
     if (role.value === 'host') {
-      qualityOverride = profile
       applyQualityProfile()
     } else if (role.value === 'controller') {
-      sendData({ kind: 'quality-set', profile })
+      sendData({
+        kind: 'quality-set',
+        profile: next.profile ?? qualityProfile.value,
+        ...(typeof next.resolutionCap === 'number' ? { resolutionCap: next.resolutionCap } : {}),
+        ...(typeof next.adaptive === 'boolean' ? { adaptive: next.adaptive } : {}),
+      })
     }
+  }
+
+  function setQualityProfile(profile: QualityProfile): void {
+    setQualitySettings({ profile })
   }
 
   function startQualitySampling(): void {
@@ -635,9 +687,11 @@ export const useSessionStore = defineStore('session', () => {
           updatedAt: Date.now(),
         }
         const settingsQuality = useSettingsStore().quality
-        qualityController.setConfig(
-          qualityOverride ? { ...settingsQuality, profile: qualityOverride } : settingsQuality,
-        )
+        qualityController.setConfig({
+          ...settingsQuality,
+          ...(qualityOverride ? { profile: qualityOverride } : {}),
+          ...(qualityAdaptive !== null ? { enabled: qualityAdaptive } : {}),
+        })
         applyQualityTargets(qualityController.update(quality.value))
       })()
     }, QUALITY_SAMPLE_INTERVAL)
@@ -1720,6 +1774,10 @@ export const useSessionStore = defineStore('session', () => {
     qualityTargets,
     qualityLevel,
     qualityProfile,
+    qualityResolutionCap,
+    qualityAdaptiveOverride,
+    qualityAdaptiveEnabled,
+    setQualitySettings,
     setQualityProfile,
     securityCode,
     encrypted,
