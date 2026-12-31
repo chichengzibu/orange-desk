@@ -22,11 +22,17 @@ export class SignalingClient {
   private retryCount = 0
   private intentionalClose = false
   private status: ConnectionStatus = 'disconnected'
+  private lastClose: { code: number; reason: string } | null = null
 
   constructor(private serverUrl: string) {}
 
   get isConnected(): boolean {
     return this.status === 'connected'
+  }
+
+  /** 最近一次连接关闭的码与原因（诊断用；4004=注册超时，1006=异常断开）。 */
+  get lastCloseInfo(): { code: number; reason: string } | null {
+    return this.lastClose
   }
 
   get currentStatus(): ConnectionStatus {
@@ -65,9 +71,10 @@ export class SignalingClient {
       // onclose 会统一处理重连，避免重复触发。
     }
 
-    socket.onclose = () => {
+    socket.onclose = (event) => {
       // 只有当前生效的连接才驱动状态与重连，避免旧 socket 的关闭事件干扰新连接。
       if (this.socket !== socket) return
+      this.lastClose = { code: event.code, reason: event.reason }
       this.socket = null
       this.stopHeartbeat()
       this.setStatus('disconnected')

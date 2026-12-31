@@ -178,6 +178,8 @@ export interface OrangeDeskApi {
   signaling: {
     getStatus(): Promise<EmbeddedSignalingStatus>
     onAutoUrl(listener: (status: EmbeddedSignalingStatus) => void): () => void
+    /** 上报信令状态切换，供主进程写入诊断日志（定位自动断开问题）。 */
+    diag(message: string): void
   }
 }
 
@@ -300,6 +302,7 @@ const api: OrangeDeskApi = {
       ipcRenderer.on(IpcChannel.SignalingAutoUrl, handler)
       return () => ipcRenderer.removeListener(IpcChannel.SignalingAutoUrl, handler)
     },
+    diag: (message) => ipcRenderer.send(IpcChannel.SignalingDiag, message),
   },
 }
 

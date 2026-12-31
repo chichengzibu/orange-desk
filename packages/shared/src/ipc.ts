@@ -61,6 +61,8 @@ export const IpcChannel = {
   UpdateEvent: 'update:event',
   SignalingGetStatus: 'signaling:get-status',
   SignalingAutoUrl: 'signaling:auto-url',
+  /** 渲染层上报信令状态切换，主进程追加写入诊断日志。 */
+  SignalingDiag: 'signaling:diag',
 } as const
 
 /** 内嵌信令服务在局域网中的角色。 */

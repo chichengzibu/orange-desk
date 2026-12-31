@@ -1,4 +1,4 @@
-import { readFileSync, existsSync } from 'node:fs'
+import { appendFileSync, existsSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import { basename, join } from 'node:path'
 import { execFile } from 'node:child_process'
 import { app, clipboard, desktopCapturer, dialog, ipcMain, nativeImage, screen, shell } from 'electron'
@@ -28,6 +28,18 @@ import { getMainWindow } from './window.js'
 import { saveReceivedFile, saveReceivedFileRel } from './services/file-save.js'
 import { sendMagicPackets } from './services/wol-sender.js'
 import { msg, setLocaleSetting } from './locale.js'
+
+/** 信令诊断日志：记录内嵌服务角色切换与渲染层连接状态，供定位自动断开问题。 */
+export function writeSignalingDiag(source: string, detail: string): void {
+  try {
+    const file = join(app.getPath('userData'), 'signaling-diag.log')
+    // 超过 512KB 时截断重写，避免日志无限增长。
+    if (existsSync(file) && statSync(file).size > 512 * 1024) writeFileSync(file, '')
+    appendFileSync(file, `${new Date().toISOString()} [${source}] ${detail.slice(0, 300)}\n`, 'utf-8')
+  } catch {
+    // 诊断日志写失败不影响主流程。
+  }
+}
 
 export interface IpcDependencies {
   identity: DeviceIdentity
@@ -543,4 +555,8 @@ export function registerIpcHandlers({
           error: '',
         },
   )
+
+  ipcMain.on(IpcChannel.SignalingDiag, (_event, message: unknown) => {
+    if (typeof message === 'string' && message) writeSignalingDiag('renderer', message)
+  })
 }

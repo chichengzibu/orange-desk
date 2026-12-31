@@ -3,7 +3,7 @@ import { fileURLToPath } from 'node:url'
 import { Menu, Tray, app, globalShortcut, nativeImage } from 'electron'
 import type { MenuItemConstructorOptions } from 'electron'
 import { IpcChannel } from '@orange-desk/shared'
-import { registerIpcHandlers } from './ipc.js'
+import { registerIpcHandlers, writeSignalingDiag } from './ipc.js'
 import { onLocaleChanged, msg } from './locale.js'
 import { AccessStore } from './services/access-store.js'
 import { AuditLog } from './services/audit-log.js'
@@ -143,15 +143,20 @@ if (gotMainInstanceLock) {
     embedded = new EmbeddedSignaling({
       deviceId: localDevice.id,
       onStatusChanged: (status) => {
+        writeSignalingDiag('embedded', `role=${status.role} url=${status.url ?? '-'} host=${status.hostDeviceId ?? '-'} peers=${status.peers}${status.error ? ` error=${status.error}` : ''}`)
         const win = getMainWindow()
         if (win && !win.isDestroyed()) win.webContents.send(IpcChannel.SignalingAutoUrl, status)
       },
     })
     registerIpcHandlers({ identity, injector, access, trusted, autoLaunch, privacy, updater, appVersion: app.getVersion(), audit, service, remoteFs, embedded })
     createTray()
-    void embedded.start().catch((error: unknown) => {
+    // 先让内嵌信令就绪再开窗，避免渲染层首连抢在服务监听之前（表现为连接后反复重连）。
+    try {
+      await embedded.start()
+    } catch (error: unknown) {
       console.error('[orangedesk] 内嵌信令启动失败', error)
-    })
+      writeSignalingDiag('embedded', `start failed: ${error instanceof Error ? error.message : String(error)}`)
+    }
     // 更新状态变化（发现新版/下载完成）时刷新托盘里的更新入口。
     updater.onStateChanged(() => refreshTray())
     // 语言切换：按新语言重建托盘菜单与正在显示的隐私屏遮挡页。

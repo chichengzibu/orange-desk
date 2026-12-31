@@ -460,6 +460,8 @@ export class SignalingServer {
     const info = parseDeviceInfo(message.payload.device)
     if (!info) {
       this.sendError(state, ErrorCode.BadRequest, '设备信息不合法', message.id)
+      // 立即关闭，避免等 10 秒注册超时才断开（客户端表现为连上又断）。
+      state.socket.close(4001, '设备信息不合法')
       return
     }
 

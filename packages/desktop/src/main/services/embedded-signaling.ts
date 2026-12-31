@@ -176,6 +176,7 @@ export class EmbeddedSignaling {
       this.bindFailed = false
     } catch {
       // 端口已被外部信令服务（或另一实例）占用：不重复绑定，连接已有服务即可。
+      console.warn(`[orangedesk] 内嵌信令端口 ${this.port} 绑定失败（已被占用），改用已有服务`)
       this.bindFailed = true
       this.server = null
       this.serverRunning = false
