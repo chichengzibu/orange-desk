@@ -416,6 +416,22 @@ export const en: Record<MessageKey, string> = {
 
   // ---------- auto update ----------
   'settings.sectionUpdate': 'Auto update',
+  'settings.tabConnection': 'Connection',
+  'settings.tabDevice': 'Device',
+  'settings.tabDisplay': 'Display',
+  'settings.tabSystem': 'System',
+  'settings.sectionTunnel': 'Remote access',
+  'settings.tunnelHint':
+    'Remote access without a server: enter a domain hosted on Cloudflare, then click Start — the app downloads the tunnel tool, opens your browser to sign in, and exposes local signaling as a wss domain. Other devices switch Signaling to manual and use that domain.',
+  'settings.tunnelHostnameLabel': 'Remote domain',
+  'settings.tunnelStart': 'Enable remote access',
+  'settings.tunnelStop': 'Stop remote access',
+  'settings.tunnelIdle': 'Remote access is off.',
+  'settings.tunnelDownloading': 'Downloading the tunnel tool, please wait…',
+  'settings.tunnelLogin': 'Complete the Cloudflare sign-in in your browser…',
+  'settings.tunnelCreating': 'Creating the tunnel and routing the domain…',
+  'settings.tunnelRunning': 'Remote access is on: other devices use {url} as the signaling address',
+  'settings.tunnelError': 'Remote access failed: {error}',
   'settings.updateCheck': 'Check for updates',
   'settings.updateInstall': 'Restart & install update',
   'settings.updateCurrent': 'Current version: {version}',

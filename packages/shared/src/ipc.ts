@@ -63,7 +63,23 @@ export const IpcChannel = {
   SignalingAutoUrl: 'signaling:auto-url',
   /** 渲染层上报信令状态切换，主进程追加写入诊断日志。 */
   SignalingDiag: 'signaling:diag',
+  TunnelGetStatus: 'tunnel:get-status',
+  TunnelStart: 'tunnel:start',
+  TunnelStop: 'tunnel:stop',
+  TunnelEvent: 'tunnel:event',
 } as const
+
+/** 异地连接（Cloudflare Tunnel）阶段。 */
+export type TunnelPhase = 'idle' | 'downloading' | 'login' | 'creating' | 'running' | 'error'
+
+export interface TunnelStatus {
+  phase: TunnelPhase
+  hostname: string
+  /** 异地设备可用的信令地址（wss://域名）；未运行为空串。 */
+  url: string
+  binaryReady: boolean
+  error: string
+}
 
 /** 内嵌信令服务在局域网中的角色。 */
 export type EmbeddedSignalingRole = 'host' | 'peer' | 'external' | 'starting' | 'unavailable'

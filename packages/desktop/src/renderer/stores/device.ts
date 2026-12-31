@@ -205,7 +205,7 @@ export const useDeviceStore = defineStore('device', () => {
     signaling.onStatusChange((next) => {
       status.value = next
       // 诊断：记录每次连接状态切换与关闭码，定位“连接一会又断开”。
-      window.orangedesk.signaling?.diag(
+      window.orangedesk.signaling?.diag?.(
         `status=${next} url=${useSettingsStore().signalingUrl}` +
           (next === 'disconnected' && signaling.lastCloseInfo
             ? ` close=${signaling.lastCloseInfo.code} reason=${signaling.lastCloseInfo.reason || '-'}`

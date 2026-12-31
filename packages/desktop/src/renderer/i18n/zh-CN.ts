@@ -410,6 +410,22 @@ export const zhCN = {
 
   // ---------- 自动更新 ----------
   'settings.sectionUpdate': '自动更新',
+  'settings.tabConnection': '连接',
+  'settings.tabDevice': '设备',
+  'settings.tabDisplay': '画面',
+  'settings.tabSystem': '系统',
+  'settings.sectionTunnel': '异地连接',
+  'settings.tunnelHint':
+    '没有服务器也能异地连接：填写一个托管在 Cloudflare 的域名，点击开启后应用会自动下载隧道工具、打开浏览器登录并把本机信令暴露为 wss 域名；其他设备在「信令服务」选手动填写该域名即可。',
+  'settings.tunnelHostnameLabel': '异地域名',
+  'settings.tunnelStart': '一键开启异地连接',
+  'settings.tunnelStop': '停止异地连接',
+  'settings.tunnelIdle': '未开启异地连接。',
+  'settings.tunnelDownloading': '正在下载隧道工具，请稍候…',
+  'settings.tunnelLogin': '请在打开的浏览器中完成 Cloudflare 登录…',
+  'settings.tunnelCreating': '正在创建隧道并配置域名…',
+  'settings.tunnelRunning': '异地连接已开启：其他设备信令地址填 {url}',
+  'settings.tunnelError': '异地连接失败：{error}',
   'settings.updateCheck': '检查更新',
   'settings.updateInstall': '重启并安装更新',
   'settings.updateCurrent': '当前版本：{version}',

@@ -51,6 +51,17 @@ const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
     public: [{ address: '8.8.8.8', family: 'IPv4', internal: false }],
   })
   record('局域网地址优先私有网段', address === '192.168.1.5')
+  // 热点虚拟网卡（192.168.137.1）与 WSL/Docker 网卡必须让位于真实局域网网卡。
+  const hotspotFirst = pickLanAddress({
+    'Local Area Connection* 1': [{ address: '192.168.137.1', family: 'IPv4', internal: false }],
+    'vEthernet (WSL)': [{ address: '172.19.0.1', family: 'IPv4', internal: false }],
+    'Wi-Fi': [{ address: '192.168.1.20', family: 'IPv4', internal: false }],
+  })
+  record('虚拟网卡不被选为宣告地址', hotspotFirst === '192.168.1.20')
+  const onlyVirtual = pickLanAddress({
+    'Local Area Connection* 1': [{ address: '192.168.137.1', family: 'IPv4', internal: false }],
+  })
+  record('仅有虚拟网卡时兜底返回', onlyVirtual === '192.168.137.1')
 }
 
 // 4. 信令子包导出可直接启动并通过健康检查。

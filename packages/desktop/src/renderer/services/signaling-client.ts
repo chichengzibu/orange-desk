@@ -30,6 +30,10 @@ export class SignalingClient {
     return this.status === 'connected'
   }
 
+  get currentUrl(): string {
+    return this.serverUrl
+  }
+
   /** 最近一次连接关闭的码与原因（诊断用；4004=注册超时，1006=异常断开）。 */
   get lastCloseInfo(): { code: number; reason: string } | null {
     return this.lastClose
@@ -40,6 +44,8 @@ export class SignalingClient {
   }
 
   setServerUrl(url: string): void {
+    // 地址未变时不重连：自动发现状态重复上报会误触发断连重连（表现为点选自动发现报错）。
+    if (url === this.serverUrl) return
     this.serverUrl = url
     if (this.status !== 'disconnected') {
       this.disconnect()

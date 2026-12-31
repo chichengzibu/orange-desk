@@ -15,6 +15,7 @@ import { PrivacyCoverService } from './services/privacy-cover.js'
 import { RemoteFsService } from './services/remote-fs.js'
 import { ServiceBridge } from './services/service-bridge.js'
 import { EmbeddedSignaling, resolveEmbeddedWebDir } from './services/embedded-signaling.js'
+import { TunnelService } from './services/tunnel-service.js'
 import { TrustedDeviceStore } from './services/trusted-device-store.js'
 import { UpdateService } from './services/update-service.js'
 import { createMainWindow, getMainWindow, markAppQuitting } from './window.js'
@@ -44,6 +45,10 @@ const identity = new DeviceIdentity({
 const injector = new InputInjector()
 const remoteFs = new RemoteFsService()
 const updater = new UpdateService()
+const tunnel = new TunnelService(join(userDataPath, 'bin'), (status) => {
+  const win = getMainWindow()
+  if (win && !win.isDestroyed()) win.webContents.send(IpcChannel.TunnelEvent, status)
+})
 let embedded: EmbeddedSignaling | null = null
 
 let tray: Tray | null = null
@@ -151,7 +156,7 @@ if (gotMainInstanceLock) {
         if (win && !win.isDestroyed()) win.webContents.send(IpcChannel.SignalingAutoUrl, status)
       },
     })
-    registerIpcHandlers({ identity, injector, access, trusted, autoLaunch, privacy, updater, appVersion: app.getVersion(), audit, service, remoteFs, embedded })
+    registerIpcHandlers({ identity, injector, access, trusted, autoLaunch, privacy, updater, appVersion: app.getVersion(), audit, service, remoteFs, embedded, tunnel })
     createTray()
     // 先让内嵌信令就绪再开窗，避免渲染层首连抢在服务监听之前（表现为连接后反复重连）。
     try {

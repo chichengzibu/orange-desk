@@ -8,6 +8,7 @@ import {
   type AuditEventKind,
   type InputDesktopStatus,
   type ServiceStatusInfo,
+  type TunnelStatus,
   type UpdateState,
 } from '@orange-desk/shared'
 import type { DesktopSource } from '../../preload/index'
@@ -20,6 +21,39 @@ import { useSettingsStore } from '@/stores/settings'
 const api = window.orangedesk
 const deviceStore = useDeviceStore()
 const settings = useSettingsStore()
+
+/** 设置页分栏：连接 / 设备 / 画面 / 系统，避免单页过长。 */
+type SettingsTab = 'connection' | 'device' | 'display' | 'system'
+const activeTab = ref<SettingsTab>('connection')
+const settingsTabs: { id: SettingsTab; labelKey: MessageKey }[] = [
+  { id: 'connection', labelKey: 'settings.tabConnection' },
+  { id: 'device', labelKey: 'settings.tabDevice' },
+  { id: 'display', labelKey: 'settings.tabDisplay' },
+  { id: 'system', labelKey: 'settings.tabSystem' },
+]
+
+/** 异地连接（内置 Cloudflare Tunnel）：一键暴露本机信令为 wss 域名。 */
+const tunnelHostname = ref('')
+const tunnelStatus = ref<TunnelStatus | null>(null)
+const tunnelBusy = computed(
+  () => tunnelStatus.value?.phase === 'downloading' || tunnelStatus.value?.phase === 'login' || tunnelStatus.value?.phase === 'creating',
+)
+const tunnelStatusText = computed(() => {
+  const status = tunnelStatus.value
+  if (!status) return t('settings.tunnelIdle')
+  if (status.phase === 'running') return t('settings.tunnelRunning', { url: status.url })
+  if (status.phase === 'downloading') return t('settings.tunnelDownloading')
+  if (status.phase === 'login') return t('settings.tunnelLogin')
+  if (status.phase === 'creating') return t('settings.tunnelCreating')
+  if (status.phase === 'error') return t('settings.tunnelError', { error: status.error })
+  return t('settings.tunnelIdle')
+})
+async function startTunnel(): Promise<void> {
+  tunnelStatus.value = await api.tunnel.start(tunnelHostname.value.trim())
+}
+async function stopTunnel(): Promise<void> {
+  tunnelStatus.value = await api.tunnel.stop()
+}
 
 /** 锁屏/登录界面/UAC 可控状态：由主进程输入桥实测回报。 */
 const desktopStatus = ref<InputDesktopStatus | null>(null)
@@ -276,6 +310,13 @@ onMounted(async () => {
   serviceStatus.value = await api.service.status()
   serviceChecked.value = true
   void refreshAudit()
+  // 异地连接状态：拉取当前状态并订阅主进程推送。
+  tunnelStatus.value = await api.tunnel.getStatus()
+  if (tunnelStatus.value.hostname) tunnelHostname.value = tunnelStatus.value.hostname
+  unsubscribeTunnel = api.tunnel.onEvent((status) => {
+    tunnelStatus.value = status
+    if (status.hostname) tunnelHostname.value = status.hostname
+  })
 })
 
 async function changeAutoLaunch(event: Event): Promise<void> {
@@ -356,6 +397,7 @@ function changeLanguage(event: Event): void {
 
 const updateState = ref<UpdateState>({ phase: 'idle', currentVersion: '', enabled: false })
 let unsubscribeUpdate: (() => void) | null = null
+let unsubscribeTunnel: (() => void) | null = null
 
 const updateText = computed(() => {
   const state = updateState.value
@@ -424,6 +466,8 @@ onMounted(() => {
 onBeforeUnmount(() => {
   unsubscribeUpdate?.()
   unsubscribeUpdate = null
+  unsubscribeTunnel?.()
+  unsubscribeTunnel = null
 })
 </script>
 
@@ -431,8 +475,22 @@ onBeforeUnmount(() => {
   <div class="page settings-page">
     <h1 class="page-title">{{ t('settings.title') }}</h1>
     <p class="page-subtitle">{{ t('settings.subtitle') }}</p>
+    <div class="settings-layout">
+      <nav class="settings-nav" aria-label="settings">
+        <button
+          v-for="tab in settingsTabs"
+          :key="tab.id"
+          type="button"
+          class="settings-nav-item"
+          :class="{ active: activeTab === tab.id }"
+          @click="activeTab = tab.id"
+        >
+          {{ t(tab.labelKey) }}
+        </button>
+      </nav>
+      <div class="settings-content">
 
-    <section class="card section">
+    <section v-show="activeTab === 'device'" class="card section">
       <h2>{{ t('settings.sectionDevice') }}</h2>
       <label class="label" for="device-name">{{ t('settings.deviceName') }}</label>
       <div class="row">
@@ -444,7 +502,7 @@ onBeforeUnmount(() => {
       <button class="btn btn-sm" @click="deviceStore.regeneratePairingCode()">{{ t('settings.regenerateCode') }}</button>
     </section>
 
-    <section class="card section">
+    <section v-show="activeTab === 'device'" class="card section">
       <h2>{{ t('settings.sectionStartup') }}</h2>
       <label class="switch-row">
         <input type="checkbox" :checked="autoLaunchEnabled" @change="changeAutoLaunch" />
@@ -456,7 +514,7 @@ onBeforeUnmount(() => {
       </div>
     </section>
 
-    <section class="card section">
+    <section v-show="activeTab === 'device'" class="card section">
       <h2>{{ t('settings.sectionUnattended') }}</h2>
       <p class="hint">
         {{ t('settings.unattendedHint') }}
@@ -484,7 +542,7 @@ onBeforeUnmount(() => {
       </p>
     </section>
 
-    <section class="card section">
+    <section v-show="activeTab === 'display'" class="card section">
       <h2>{{ t('settings.sectionSharedScreen') }}</h2>
       <label class="label" for="capture-source">{{ t('settings.captureScreenLabel') }}</label>
       <select
@@ -546,7 +604,7 @@ onBeforeUnmount(() => {
       <p class="hint">{{ t('settings.lockAfterSessionHint') }}</p>
     </section>
 
-    <section class="card section">
+    <section v-show="activeTab === 'device'" class="card section">
       <h2>{{ t('settings.sectionSecureDesktop') }}</h2>
       <p class="hint">{{ t('settings.sdHint') }}</p>
       <p class="access-state">
@@ -563,7 +621,7 @@ onBeforeUnmount(() => {
       </button>
     </section>
 
-    <section class="card section">
+    <section v-show="activeTab === 'device'" class="card section">
       <h2>{{ t('settings.sectionAudit') }}</h2>
       <p class="hint">{{ t('settings.auditHint') }}</p>
       <div class="row">
@@ -583,7 +641,7 @@ onBeforeUnmount(() => {
       </ul>
     </section>
 
-    <section class="card section">
+    <section v-show="activeTab === 'display'" class="card section">
       <h2>{{ t('settings.sectionGamepad') }}</h2>
       <label class="switch-row">
         <input v-model="settings.gamepad.enabled" type="checkbox" />
@@ -626,7 +684,7 @@ onBeforeUnmount(() => {
       <button class="btn btn-sm" @click="resetGamepadMapping">{{ t('settings.gamepadReset') }}</button>
     </section>
 
-    <section class="card section">
+    <section v-show="activeTab === 'connection'" class="card section">
       <h2>{{ t('settings.sectionConnection') }}</h2>
       <label class="label" for="preference">{{ t('settings.pathLabel') }}</label>
       <select id="preference" v-model="settings.connection.preference" class="input">
@@ -662,7 +720,7 @@ onBeforeUnmount(() => {
       <button class="btn btn-sm" @click="settings.resetConnection()">{{ t('settings.resetConnection') }}</button>
     </section>
 
-    <section class="card section">
+    <section v-show="activeTab === 'connection'" class="card section">
       <h2>{{ t('settings.sectionQuality') }}</h2>
       <label class="switch-row">
         <input v-model="settings.quality.enabled" type="checkbox" />
@@ -680,7 +738,7 @@ onBeforeUnmount(() => {
       </p>
     </section>
 
-    <section class="card section">
+    <section v-show="activeTab === 'connection'" class="card section">
       <h2>{{ t('settings.sectionSignaling') }}</h2>
       <div class="row">
         <label class="hint">
@@ -730,7 +788,32 @@ onBeforeUnmount(() => {
       </p>
     </section>
 
-    <section class="card section">
+    <section v-show="activeTab === 'connection'" class="card section">
+      <h2>{{ t('settings.sectionTunnel') }}</h2>
+      <p class="hint">{{ t('settings.tunnelHint') }}</p>
+      <label class="label" for="tunnel-hostname">{{ t('settings.tunnelHostnameLabel') }}</label>
+      <div class="row">
+        <input
+          id="tunnel-hostname"
+          v-model="tunnelHostname"
+          class="input mono"
+          placeholder="desk.example.com"
+          :disabled="tunnelBusy || tunnelStatus?.phase === 'running'"
+        />
+        <button
+          v-if="tunnelStatus?.phase !== 'running'"
+          class="btn btn-primary"
+          :disabled="tunnelBusy || !tunnelHostname.trim()"
+          @click="startTunnel"
+        >
+          {{ t('settings.tunnelStart') }}
+        </button>
+        <button v-else class="btn" @click="stopTunnel">{{ t('settings.tunnelStop') }}</button>
+      </div>
+      <p class="hint" :class="{ 'tunnel-running': tunnelStatus?.phase === 'running' }">{{ tunnelStatusText }}</p>
+    </section>
+
+    <section v-show="activeTab === 'system'" class="card section">
       <h2>{{ t('settings.sectionLanguage') }}</h2>
       <label class="label" for="language-select">{{ t('settings.languageLabel') }}</label>
       <select id="language-select" class="input" :value="languageSetting()" @change="changeLanguage">
@@ -740,7 +823,7 @@ onBeforeUnmount(() => {
       </select>
     </section>
 
-    <section class="card section">
+    <section v-show="activeTab === 'system'" class="card section">
       <h2>{{ t('settings.sectionUpdate') }}</h2>
       <p class="hint">{{ t('settings.updateCurrent', { version: updateState.currentVersion }) }}</p>
       <div class="row">
@@ -769,10 +852,59 @@ onBeforeUnmount(() => {
       <p class="hint">{{ t('settings.updateFeedHint') }}</p>
       <p v-if="updateFeedMessage" class="hint">{{ updateFeedMessage }}</p>
     </section>
+      </div>
+    </div>
   </div>
 </template>
 
 <style scoped>
+.settings-layout {
+  display: grid;
+  grid-template-columns: 168px minmax(0, 1fr);
+  gap: 20px;
+  align-items: start;
+}
+
+.settings-nav {
+  position: sticky;
+  top: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 8px;
+}
+
+.settings-nav-item {
+  padding: 9px 14px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--text-muted);
+  font-size: 13px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.settings-nav-item:hover {
+  background: var(--surface-soft);
+  color: var(--text);
+}
+
+.settings-nav-item.active {
+  background: var(--primary);
+  color: #fff;
+  font-weight: 600;
+}
+
+.settings-content {
+  min-width: 0;
+}
+
+.tunnel-running {
+  color: #16a34a;
+  font-weight: 600;
+}
+
 .gamepad-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));

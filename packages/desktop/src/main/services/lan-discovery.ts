@@ -55,24 +55,42 @@ export function decodeAnnouncement(data: Buffer): DiscoveryAnnouncement | null {
   }
 }
 
-/** 选取最适合宣告的局域网 IPv4：私有网段优先，排除回环与链路本地地址。 */
+/** 虚拟/热点/容器网卡特征：宣告这类地址对端根本路由不到（曾误选热点 192.168.137.1）。 */
+const VIRTUAL_INTERFACE_PATTERN =
+  /virtual|vmware|virtualbox|hyper-v|vethernet|wsl|docker|tap|vpn|bluetooth|wi-?fi direct|microsoft|tailscale|zerotier|loopback/i
+
+function isVirtualInterface(name: string, address: string): boolean {
+  if (VIRTUAL_INTERFACE_PATTERN.test(name)) return true
+  // Windows 移动热点虚拟网卡固定在 192.168.137.0/24，局域网设备不在该网段。
+  if (address.startsWith('192.168.137.')) return true
+  return false
+}
+
+/**
+ * 选取最适合宣告的局域网 IPv4：排除回环、链路本地与虚拟网卡，
+ * 真实局域网（192.168/10）优先，其次其他私有网段，最后任意地址。
+ */
 export function pickLanAddress(
   interfaces: Record<string, NetworkInterfaceInfo[] | undefined> = networkInterfaces(),
 ): string | null {
-  const candidates: string[] = []
-  for (const entries of Object.values(interfaces)) {
+  const physical: string[] = []
+  const fallback: string[] = []
+  for (const [name, entries] of Object.entries(interfaces)) {
     for (const entry of entries ?? []) {
       if (entry.internal) continue
       if (entry.family !== 'IPv4' && (entry.family as unknown) !== 4) continue
       if (entry.address.startsWith('169.254.')) continue
-      candidates.push(entry.address)
+      if (isVirtualInterface(name, entry.address)) fallback.push(entry.address)
+      else physical.push(entry.address)
     }
   }
+  const isLan = (address: string): boolean =>
+    address.startsWith('192.168.') || address.startsWith('10.')
   const isPrivate = (address: string): boolean =>
-    address.startsWith('10.') ||
-    address.startsWith('192.168.') ||
-    /^172\.(1[6-9]|2\d|3[01])\./.test(address)
-  return candidates.find(isPrivate) ?? candidates[0] ?? null
+    isLan(address) || /^172\.(1[6-9]|2\d|3[01])\./.test(address)
+  return (
+    physical.find(isLan) ?? physical.find(isPrivate) ?? physical[0] ?? fallback[0] ?? null
+  )
 }
 
 /**

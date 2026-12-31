@@ -16,6 +16,7 @@ import {
   type AuditEvent,
   type AuditEventKind,
   type EmbeddedSignalingStatus,
+  type TunnelStatus,
   type SavedFileResult,
   type LocalDevice,
   type PowerExecuteResult,
@@ -181,6 +182,13 @@ export interface OrangeDeskApi {
     /** 上报信令状态切换，供主进程写入诊断日志（定位自动断开问题）。 */
     diag(message: string): void
   }
+  /** 异地连接：内置 Cloudflare Tunnel 一键暴露本机信令为 wss 域名。 */
+  tunnel: {
+    getStatus(): Promise<TunnelStatus>
+    start(hostname: string): Promise<TunnelStatus>
+    stop(): Promise<TunnelStatus>
+    onEvent(listener: (status: TunnelStatus) => void): () => void
+  }
 }
 
 const api: OrangeDeskApi = {
@@ -303,6 +311,16 @@ const api: OrangeDeskApi = {
       return () => ipcRenderer.removeListener(IpcChannel.SignalingAutoUrl, handler)
     },
     diag: (message) => ipcRenderer.send(IpcChannel.SignalingDiag, message),
+  },
+  tunnel: {
+    getStatus: () => ipcRenderer.invoke(IpcChannel.TunnelGetStatus),
+    start: (hostname) => ipcRenderer.invoke(IpcChannel.TunnelStart, hostname),
+    stop: () => ipcRenderer.invoke(IpcChannel.TunnelStop),
+    onEvent: (listener) => {
+      const handler = (_event: Electron.IpcRendererEvent, status: TunnelStatus) => listener(status)
+      ipcRenderer.on(IpcChannel.TunnelEvent, handler)
+      return () => ipcRenderer.removeListener(IpcChannel.TunnelEvent, handler)
+    },
   },
 }
 

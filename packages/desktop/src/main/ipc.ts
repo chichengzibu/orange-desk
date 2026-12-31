@@ -24,6 +24,7 @@ import type { UpdateService } from './services/update-service.js'
 import type { ServiceBridge } from './services/service-bridge.js'
 import type { RemoteFsService } from './services/remote-fs.js'
 import type { EmbeddedSignaling } from './services/embedded-signaling.js'
+import type { TunnelService } from './services/tunnel-service.js'
 import { getMainWindow } from './window.js'
 import { saveReceivedFile, saveReceivedFileRel } from './services/file-save.js'
 import { sendMagicPackets } from './services/wol-sender.js'
@@ -54,6 +55,7 @@ export interface IpcDependencies {
   service: ServiceBridge
   remoteFs: RemoteFsService
   embedded: EmbeddedSignaling | null
+  tunnel: TunnelService
 }
 
 /** 校验 IPC 入参，避免渲染进程传入畸形对象导致主进程异常。 */
@@ -80,6 +82,7 @@ export function registerIpcHandlers({
   service,
   remoteFs,
   embedded,
+  tunnel,
 }: IpcDependencies): void {
   /** 统一审计入口：主题与说明截断到安全长度；record 永不 reject，不影响主流程。 */
   const recordAudit = (kind: AuditEventKind, subject: string, detail?: string): void => {
@@ -558,5 +561,15 @@ export function registerIpcHandlers({
 
   ipcMain.on(IpcChannel.SignalingDiag, (_event, message: unknown) => {
     if (typeof message === 'string' && message) writeSignalingDiag('renderer', message)
+  })
+
+  // 异地连接（Cloudflare Tunnel）：一键下载/登录/建隧道/启动。
+  ipcMain.handle(IpcChannel.TunnelGetStatus, () => tunnel.getState())
+  ipcMain.handle(IpcChannel.TunnelStart, (_event, hostname: unknown) =>
+    tunnel.start(typeof hostname === 'string' ? hostname : ''),
+  )
+  ipcMain.handle(IpcChannel.TunnelStop, () => {
+    tunnel.stop()
+    return tunnel.getState()
   })
 }
