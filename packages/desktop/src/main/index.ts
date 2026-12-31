@@ -2,6 +2,7 @@ import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { Menu, Tray, app, globalShortcut, nativeImage } from 'electron'
 import type { MenuItemConstructorOptions } from 'electron'
+import { IpcChannel } from '@orange-desk/shared'
 import { registerIpcHandlers } from './ipc.js'
 import { onLocaleChanged, msg } from './locale.js'
 import { AccessStore } from './services/access-store.js'
@@ -13,6 +14,7 @@ import { InputInjector } from './services/input-injector.js'
 import { PrivacyCoverService } from './services/privacy-cover.js'
 import { RemoteFsService } from './services/remote-fs.js'
 import { ServiceBridge } from './services/service-bridge.js'
+import { EmbeddedSignaling } from './services/embedded-signaling.js'
 import { TrustedDeviceStore } from './services/trusted-device-store.js'
 import { UpdateService } from './services/update-service.js'
 import { createMainWindow, getMainWindow, markAppQuitting } from './window.js'
@@ -42,6 +44,7 @@ const identity = new DeviceIdentity({
 const injector = new InputInjector()
 const remoteFs = new RemoteFsService()
 const updater = new UpdateService()
+let embedded: EmbeddedSignaling | null = null
 
 let tray: Tray | null = null
 
@@ -135,8 +138,20 @@ if (gotMainInstanceLock) {
     await access.load()
     await trusted.load()
     await injector.initialize()
-    registerIpcHandlers({ identity, injector, access, trusted, autoLaunch, privacy, updater, appVersion: app.getVersion(), audit, service, remoteFs })
+    // 内嵌信令：无需单独部署信令服务，局域网内实例自动选举主机供其他设备连接。
+    const localDevice = await identity.getLocalDevice()
+    embedded = new EmbeddedSignaling({
+      deviceId: localDevice.id,
+      onStatusChanged: (status) => {
+        const win = getMainWindow()
+        if (win && !win.isDestroyed()) win.webContents.send(IpcChannel.SignalingAutoUrl, status)
+      },
+    })
+    registerIpcHandlers({ identity, injector, access, trusted, autoLaunch, privacy, updater, appVersion: app.getVersion(), audit, service, remoteFs, embedded })
     createTray()
+    void embedded.start().catch((error: unknown) => {
+      console.error('[orangedesk] 内嵌信令启动失败', error)
+    })
     // 更新状态变化（发现新版/下载完成）时刷新托盘里的更新入口。
     updater.onStateChanged(() => refreshTray())
     // 语言切换：按新语言重建托盘菜单与正在显示的隐私屏遮挡页。
@@ -161,6 +176,7 @@ if (gotMainInstanceLock) {
 
   app.on('before-quit', () => {
     markAppQuitting()
+    void embedded?.dispose()
     injector.dispose()
     globalShortcut.unregisterAll()
     privacy.hide()

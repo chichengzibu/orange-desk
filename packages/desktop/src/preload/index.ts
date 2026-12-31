@@ -15,6 +15,7 @@ import {
   type InputDesktopStatus,
   type AuditEvent,
   type AuditEventKind,
+  type EmbeddedSignalingStatus,
   type SavedFileResult,
   type LocalDevice,
   type PowerExecuteResult,
@@ -173,6 +174,11 @@ export interface OrangeDeskApi {
   power: {
     execute(action: RemotePowerAction): Promise<PowerExecuteResult>
   }
+  /** 内嵌信令：自动模式下主进程选举出的信令地址，状态变化时推送。 */
+  signaling: {
+    getStatus(): Promise<EmbeddedSignalingStatus>
+    onAutoUrl(listener: (status: EmbeddedSignalingStatus) => void): () => void
+  }
 }
 
 const api: OrangeDeskApi = {
@@ -285,6 +291,15 @@ const api: OrangeDeskApi = {
   },
   power: {
     execute: (action) => ipcRenderer.invoke(IpcChannel.PowerExecute, action),
+  },
+  signaling: {
+    getStatus: () => ipcRenderer.invoke(IpcChannel.SignalingGetStatus),
+    onAutoUrl: (listener) => {
+      const handler = (_event: Electron.IpcRendererEvent, status: EmbeddedSignalingStatus) =>
+        listener(status)
+      ipcRenderer.on(IpcChannel.SignalingAutoUrl, handler)
+      return () => ipcRenderer.removeListener(IpcChannel.SignalingAutoUrl, handler)
+    },
   },
 }
 

@@ -59,7 +59,27 @@ export const IpcChannel = {
   UpdateInstall: 'update:install',
   UpdateSetFeed: 'update:set-feed',
   UpdateEvent: 'update:event',
+  SignalingGetStatus: 'signaling:get-status',
+  SignalingAutoUrl: 'signaling:auto-url',
 } as const
+
+/** 内嵌信令服务在局域网中的角色。 */
+export type EmbeddedSignalingRole = 'host' | 'peer' | 'external' | 'starting' | 'unavailable'
+
+/** 内嵌信令状态：主进程上报，渲染层据此自动选择信令地址。 */
+export interface EmbeddedSignalingStatus {
+  role: EmbeddedSignalingRole
+  /** 当前应连接的信令地址；尚未选出主机时为 null。 */
+  url: string | null
+  /** 本机信令服务的局域网地址（仅主机角色有意义）。 */
+  lanUrl: string | null
+  /** 当前信令主机设备标识。 */
+  hostDeviceId: string | null
+  /** 局域网内发现的其他信令实例数量。 */
+  peers: number
+  /** 最近一次失败原因（端口占用等）；成功时为空串。 */
+  error: string
+}
 
 /** 自动更新阶段：idle 未检查；notAvailable 已最新；downloaded 等待重启安装。 */
 export type UpdatePhase =

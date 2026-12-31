@@ -101,6 +101,17 @@ const sources = ref<DesktopSource[]>([])
 const savedName = ref(false)
 const credentialSaved = ref(false)
 
+/** 自动模式下主进程内嵌信令的当前状态（主机/对端/地址）。 */
+const embeddedText = computed(() => {
+  const status = settings.embeddedStatus
+  if (!status) return t('settings.signalingAutoPending')
+  if (status.role === 'host') return t('settings.signalingAutoHost', { url: status.url ?? '' })
+  if (status.role === 'peer') return t('settings.signalingAutoPeer', { url: status.url ?? '' })
+  if (status.role === 'external') return t('settings.signalingAutoExternal', { url: status.url ?? '' })
+  if (status.role === 'unavailable') return t('settings.signalingAutoUnavailable')
+  return t('settings.signalingAutoPending')
+})
+
 const autoLaunchEnabled = ref(false)
 const accessStatus = ref<AccessStatus | null>(null)
 const accessSecret = ref('')
@@ -322,6 +333,7 @@ async function disableAccess(): Promise<void> {
 }
 
 function applyServerUrl(): void {
+  settings.signalingMode = 'manual'
   settings.signalingUrl = serverUrl.value.trim()
 }
 
@@ -670,10 +682,29 @@ onBeforeUnmount(() => {
 
     <section class="card section">
       <h2>{{ t('settings.sectionSignaling') }}</h2>
+      <div class="row">
+        <label class="hint">
+          <input type="radio" name="signaling-mode" value="auto" v-model="settings.signalingMode" />
+          {{ t('settings.signalingAuto') }}
+        </label>
+        <label class="hint">
+          <input type="radio" name="signaling-mode" value="manual" v-model="settings.signalingMode" />
+          {{ t('settings.signalingManual') }}
+        </label>
+      </div>
+      <p v-if="settings.signalingMode === 'auto'" class="hint">{{ embeddedText }}</p>
       <label class="label" for="server-url">{{ t('settings.serverUrlLabel') }}</label>
       <div class="row">
-        <input id="server-url" v-model="serverUrl" class="input mono" placeholder="ws://127.0.0.1:7480" />
-        <button class="btn" @click="applyServerUrl">{{ t('settings.applyServerUrl') }}</button>
+        <input
+          id="server-url"
+          v-model="serverUrl"
+          class="input mono"
+          placeholder="ws://127.0.0.1:7480"
+          :disabled="settings.signalingMode === 'auto'"
+        />
+        <button class="btn" :disabled="settings.signalingMode === 'auto'" @click="applyServerUrl">
+          {{ t('settings.applyServerUrl') }}
+        </button>
       </div>
 
       <label class="label" for="server-token">{{ t('settings.accessTokenLabel') }}</label>

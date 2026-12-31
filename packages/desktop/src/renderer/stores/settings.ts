@@ -8,6 +8,7 @@ import {
   type AdaptiveQualityConfig,
   type ConnectionConfig,
   type ConnectionPreference,
+  type EmbeddedSignalingStatus,
   type IceTransportPolicy,
   type QualityProfile,
   type TurnServerConfig,
@@ -34,6 +35,17 @@ const ACCESS_TOKEN_KEY = 'orangedesk.accessToken'
 const GROUP_ID_KEY = 'orangedesk.groupId'
 const QUALITY_CONFIG_KEY = 'orangedesk.qualityConfig'
 const GAMEPAD_MAPPING_KEY = 'orangedesk.gamepadMapping'
+const SIGNALING_MODE_KEY = 'orangedesk.signalingMode'
+
+/** 信令地址来源：auto 由主进程内嵌服务与局域网发现选举，manual 手填固定地址。 */
+export type SignalingMode = 'auto' | 'manual'
+
+function readSignalingMode(): SignalingMode {
+  const stored = localStorage.getItem(SIGNALING_MODE_KEY)
+  if (stored === 'auto' || stored === 'manual') return stored
+  // 升级兼容：旧版本已保存过地址视为手动配置，保留用户原有行为。
+  return localStorage.getItem(SIGNALING_URL_KEY) ? 'manual' : 'auto'
+}
 
 /** 反序列化本地连接配置，任何异常都回退到安全的默认值。 */
 function readConnectionConfig(): ConnectionConfig {
@@ -121,6 +133,9 @@ function readGroupId(): string {
 
 export const useSettingsStore = defineStore('settings', () => {
   const signalingUrl = ref(readSignalingUrl())
+  const signalingMode = ref<SignalingMode>(readSignalingMode())
+  /** 自动模式下主进程选举出的信令状态，供设置页展示。 */
+  const embeddedStatus = ref<EmbeddedSignalingStatus | null>(null)
   /** 被控端优先共享的稳定显示器标识；为空时使用系统主屏。 */
   const captureSourceId = ref(localStorage.getItem(CAPTURE_SOURCE_ID_KEY) ?? '')
   /** 被控端是否随画面一同捕获系统声音（默认开启）。 */
@@ -162,11 +177,35 @@ export const useSettingsStore = defineStore('settings', () => {
   watch(signalingUrl, (next) => {
     const url = next.trim()
     if (!/^wss?:\/\//.test(url)) return
-    localStorage.setItem(SIGNALING_URL_KEY, url)
+    // 自动模式的地址由主进程选举，不落盘，避免覆盖手动配置。
+    if (signalingMode.value === 'manual') localStorage.setItem(SIGNALING_URL_KEY, url)
     // TURN 临时凭据按服务地址签发，换服后必须重新获取。
     invalidateTurnGrant()
     signaling.setServerUrl(url)
   })
+
+  watch(signalingMode, (next) => {
+    localStorage.setItem(SIGNALING_MODE_KEY, next)
+    if (next === 'auto') void initAutoSignaling()
+  })
+
+  let autoSignalingStarted = false
+
+  /** 自动模式：拉取并订阅主进程内嵌信令的选举结果，地址变化时跟随切换。 */
+  function initAutoSignaling(): void {
+    if (autoSignalingStarted || signalingMode.value !== 'auto') return
+    autoSignalingStarted = true
+    const api = window.orangedesk?.signaling
+    if (!api) return
+    const apply = (status: EmbeddedSignalingStatus): void => {
+      embeddedStatus.value = status
+      if (signalingMode.value === 'auto' && status.url && status.url !== signalingUrl.value) {
+        signalingUrl.value = status.url
+      }
+    }
+    void api.getStatus().then(apply).catch(() => undefined)
+    api.onAutoUrl(apply)
+  }
 
   watch(captureSourceId, (id) => {
     if (id) localStorage.setItem(CAPTURE_SOURCE_ID_KEY, id)
@@ -262,7 +301,8 @@ export const useSettingsStore = defineStore('settings', () => {
   }, { deep: true })
 
   function resetServerUrl(): void {
-    signalingUrl.value = 'ws://127.0.0.1:7480'
+    signalingMode.value = 'auto'
+    void initAutoSignaling()
   }
 
   function setCaptureSource(name: string, displayId = '', bounds?: DisplayBounds | null): void {
@@ -277,6 +317,9 @@ export const useSettingsStore = defineStore('settings', () => {
 
   return {
     signalingUrl,
+    signalingMode,
+    embeddedStatus,
+    initAutoSignaling,
     captureSourceName,
     captureSourceId,
     captureAudio,

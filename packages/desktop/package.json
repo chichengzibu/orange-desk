@@ -1,6 +1,6 @@
 {
   "name": "@orange-desk/desktop",
-  "version": "0.4.0",
+  "version": "0.4.1",
   "private": true,
   "description": "Orange Desk客户端",
   "author": {
@@ -22,10 +22,12 @@
   },
   "dependencies": {
     "@orange-desk/shared": "0.1.0",
+    "@orange-desk/signaling": "0.1.0",
     "electron-updater": "^6.8.11",
     "pinia": "^2.3.0",
     "vue": "^3.5.13",
-    "vue-router": "^4.5.0"
+    "vue-router": "^4.5.0",
+    "ws": "^8.18.0"
   },
   "devDependencies": {
     "@vitejs/plugin-vue": "^5.2.1",

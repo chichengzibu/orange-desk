@@ -1,6 +1,21 @@
 /** 默认信令服务地址，开发环境可直接连接本机服务。 */
 export const DEFAULT_SIGNALING_URL = 'ws://127.0.0.1:7480'
 
+/** 内嵌信令服务默认端口（安装版无需单独部署信令服务）。 */
+export const DEFAULT_SIGNALING_PORT = 7480
+
+/** 局域网信令发现的 UDP 广播端口：各实例周期广播自身信令地址，选举一台主机。 */
+export const SIGNALING_DISCOVERY_PORT = 7481
+
+/** 发现广播的协议标识，接收方只处理该标识的数据包。 */
+export const SIGNALING_DISCOVERY_MAGIC = 'orangedesk-discovery-v1'
+
+/** 发现广播周期（毫秒）。 */
+export const SIGNALING_DISCOVERY_INTERVAL = 2_000
+
+/** 对端广播超过该时长未刷新即视为离线（毫秒）。 */
+export const SIGNALING_DISCOVERY_TTL = 6_000
+
 /** WebRTC 数据通道名称，双端必须使用同一标识。 */
 export const DATA_CHANNEL_LABEL = 'orangedesk-control'
 

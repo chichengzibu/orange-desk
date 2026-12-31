@@ -3,10 +3,12 @@ import { computed, onMounted } from 'vue'
 import AppHeader from './components/AppHeader.vue'
 import { useDeviceStore } from './stores/device'
 import { useSessionStore } from './stores/session'
+import { useSettingsStore } from './stores/settings'
 import { syncLocaleToMain, t } from '@/i18n'
 
 const deviceStore = useDeviceStore()
 const sessionStore = useSessionStore()
+const settingsStore = useSettingsStore()
 
 const controllerName = computed(() => {
   const request = sessionStore.incoming
@@ -17,6 +19,8 @@ const controllerName = computed(() => {
 onMounted(() => {
   // 主进程每次冷启动后需要重新拿到用户保存的语言设置。
   syncLocaleToMain()
+  // 自动信令模式：订阅主进程内嵌信令的选举结果，地址变化时跟随切换。
+  settingsStore.initAutoSignaling()
   sessionStore.attachHandlers()
   void deviceStore.start()
 })

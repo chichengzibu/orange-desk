@@ -277,9 +277,16 @@ export class SignalingServer {
     this.heartbeatTimer = setInterval(() => this.sweep(), this.config.heartbeatInterval)
 
     return new Promise((resolve, reject) => {
-      this.httpServer.once('error', reject)
+      // 监听错误同时经 httpServer 与 wss 抛出：两端都要接住，否则端口占用时
+      // 未处理 error 事件会让整个进程崩溃（内嵌信令据此回退已有服务）。
+      const onError = (error: Error): void => reject(error)
+      this.httpServer.once('error', onError)
+      this.wss.once('error', onError)
       this.httpServer.listen(this.config.port, this.config.host, () => {
-        this.httpServer.off('error', reject)
+        this.httpServer.off('error', onError)
+        this.wss.off('error', onError)
+        this.httpServer.on('error', (error) => console.error('[orangedesk] 信令服务错误', error))
+        this.wss.on('error', (error) => console.error('[orangedesk] 信令 WebSocket 错误', error))
         console.log(
             `[${logTs()}][orangedesk] 信令服务已启动 ${this.config.tlsCert && this.config.tlsKey ? 'wss' : 'ws'}://${this.config.host}:${this.config.port}`,
         )
