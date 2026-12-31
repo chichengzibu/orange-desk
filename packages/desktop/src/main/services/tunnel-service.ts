@@ -1,5 +1,5 @@
 ﻿import { execFile, spawn, type ChildProcess } from 'node:child_process'
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { promisify } from 'node:util'
@@ -141,6 +141,7 @@ export class TunnelService {
         mode: 'quick',
       })
     } catch (error: unknown) {
+      console.error('[tunnel] quick start failed:', error)
       return this.publish({
         ...this.state,
         phase: 'error',
@@ -238,6 +239,7 @@ export class TunnelService {
         mode: 'named',
       })
     } catch (error: unknown) {
+      console.error('[tunnel] named start failed:', error)
       return this.publish({
         ...this.state,
         phase: 'error',
@@ -258,21 +260,38 @@ export class TunnelService {
     const asset = binaryAsset()
     if (!asset) throw new Error('One-click tunnel is not supported on ' + process.platform + ' yet')
     const target = join(this.binDir, asset.fileName)
-    if (existsSync(target)) return target
+    if (existsSync(target) && (await this.binaryValid(target))) return target
+    // A previous interrupted download leaves a truncated file that looks
+    // 'ready' but cannot run: drop it before fetching a fresh copy.
+    if (existsSync(target)) { try { unlinkSync(target) } catch { /* ignore */ } }
     this.publish({ ...this.state, phase: 'downloading', error: '' })
     mkdirSync(this.binDir, { recursive: true })
     const downloadTarget = asset.archive ? join(this.binDir, 'cloudflared.tgz') : target
     await this.downloadFile(asset.url, downloadTarget)
     if (asset.archive) {
       await execFileAsync('tar', ['-xzf', downloadTarget, '-C', this.binDir])
+      try { unlinkSync(downloadTarget) } catch { /* ignore */ }
     }
-    if (!existsSync(target)) throw new Error('cloudflared executable not found after download')
+    if (!existsSync(target) || !(await this.binaryValid(target))) {
+      throw new Error('cloudflared download finished but the binary does not run; please retry')
+    }
     return target
   }
 
-  /** Streamed download with a timeout; falls back to curl with retries when
-   *  fetch stalls (common on restricted networks). */
+  private async binaryValid(path: string): Promise<boolean> {
+    try {
+      await execFileAsync(path, ['--version'], { timeout: 10_000 })
+      return true
+    } catch {
+      return false
+    }
+  }
+
+  /** Streamed download to a .tmp file, renamed only on success, so an
+   *  interrupted transfer never masquerades as a finished binary. Falls back
+   *  to curl with retries when fetch stalls. */
   private async downloadFile(url: string, target: string): Promise<void> {
+    const tmp = target + '.tmp'
     try {
       const controller = new AbortController()
       const timer = setTimeout(() => controller.abort(), 90_000)
@@ -282,7 +301,7 @@ export class TunnelService {
       if (!response.ok || !body) throw new Error('HTTP ' + response.status)
       const { createWriteStream } = await import('node:fs')
       await new Promise<void>((resolve, reject) => {
-        const out = createWriteStream(target)
+        const out = createWriteStream(tmp)
         const reader = body.getReader()
         const pump = (): void => {
           reader.read().then(({ done, value }) => {
@@ -295,11 +314,13 @@ export class TunnelService {
         pump()
       })
     } catch {
-      await execFileAsync('curl', ['-L', '--fail', '--retry', '3', '--retry-delay', '2', '-o', target, url], {
+      try { unlinkSync(tmp) } catch { /* ignore */ }
+      await execFileAsync('curl', ['-L', '--fail', '--retry', '3', '--retry-delay', '2', '-o', tmp, url], {
         timeout: 180_000,
       })
     }
-    if (!existsSync(target)) throw new Error('cloudflared download produced no file')
+    if (!existsSync(tmp)) throw new Error('cloudflared download produced no file')
+    renameSync(tmp, target)
   }
   private async ensureTunnel(binary: string): Promise<string> {
     const uuidPattern = /([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})/

@@ -100,7 +100,11 @@ export const en: Record<MessageKey, string> = {
   'deviceList.modePairing': 'Pairing code',
   'deviceList.modeUnattendedEnabled': 'Unattended access is enabled on the host',
   'deviceList.modeUnattendedDisabled': 'Unattended access is not enabled on the target device',
-  'deviceList.pairingHint': 'Enter the six-digit pairing code shown on the other device; it must confirm manually.',
+  'deviceList.pairingHint': 'Enter the six-digit pairing code shown on the other device; it connects automatically when the code matches.',
+  'deviceList.codeConnectTitle': 'Connect with pairing code',
+  'deviceList.codeConnectHint': 'Enter the 6-digit code shown on the other device; it connects automatically once complete, no confirmation needed.',
+  'deviceList.codeConnectButton': 'Connect',
+  'deviceList.codeNoCandidates': 'No devices online: make sure the other device is running and on the same signaling server (remote access must be enabled first for remote devices).',
   'deviceList.pairingCode': 'Pairing code',
   'deviceList.unattendedHint':
     'Enter the unattended passphrase configured on the host; no manual confirmation needed. The passphrase never leaves this machine — only a proof bound to this session is sent.',

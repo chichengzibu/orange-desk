@@ -96,7 +96,11 @@ export const zhCN = {
   'deviceList.modePairing': '配对码确认',
   'deviceList.modeUnattendedEnabled': '被控端已启用无人值守访问',
   'deviceList.modeUnattendedDisabled': '目标设备未启用无人值守访问',
-  'deviceList.pairingHint': '请输入对方设备上显示的六位配对码，对方需要手动确认。',
+  'deviceList.pairingHint': '请输入对方设备上显示的六位配对码，码正确即可自动连接。',
+  'deviceList.codeConnectTitle': '输入配对码连接',
+  'deviceList.codeConnectHint': '输入对方设备上显示的六位配对码，输满自动连接，无需对方再确认。',
+  'deviceList.codeConnectButton': '连接',
+  'deviceList.codeNoCandidates': '暂无在线设备：请确认对方已开启软件并连上同一信令（异地需先开启异地连接）。',
   'deviceList.pairingCode': '配对码',
   'deviceList.unattendedHint':
     '输入被控端设置的无人值守口令，对方无需手动确认。口令不会离开本机，仅发送与本次会话绑定的证明。',

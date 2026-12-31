@@ -96,6 +96,25 @@ async function connectRemembered(device: DeviceInfo): Promise<void> {
   if (ok) router.push('/session')
 }
 
+/** 只输配对码连接：唯一在线设备时直接连，多台时再点选一台；被控端码正确即自动接受。 */
+const codeConnect = ref('')
+const codeCandidates = computed(() =>
+  deviceStore.devices.filter((device) => !isWebController(device) && device.status === 'online'),
+)
+async function connectByCode(device: DeviceInfo): Promise<void> {
+  const ok = await sessionStore.invite(device, { mode: 'pairing', pairingCode: codeConnect.value })
+  if (ok) router.push('/session')
+}
+function onCodeInput(): void {
+  if (isPairingCode(codeConnect.value)) submitCodeConnect()
+}
+
+function submitCodeConnect(): void {
+  if (!isPairingCode(codeConnect.value)) return
+  const only = codeCandidates.value.length === 1 ? codeCandidates.value[0] : undefined
+  if (only) void connectByCode(only)
+}
+
 async function refreshCode(): Promise<void> {
   await deviceStore.regeneratePairingCode()
 }
@@ -183,6 +202,40 @@ function closeQr(): void {
         <strong class="mono">{{ deviceStore.local.pairingCode }}</strong>
       </div>
       <button class="btn btn-sm" :title="t('settings.regenerateCode')" @click="refreshCode">{{ t('deviceList.refreshCode') }}</button>
+    </section>
+
+    <section class="code-connect card">
+      <div class="code-connect-main">
+        <strong>{{ t('deviceList.codeConnectTitle') }}</strong>
+        <span class="hint">{{ t('deviceList.codeConnectHint') }}</span>
+      </div>
+      <div class="code-connect-row">
+        <input
+          v-model="codeConnect"
+          class="input mono code-connect-input"
+          maxlength="6"
+          inputmode="numeric"
+          placeholder="000000"
+          @input="onCodeInput"
+          @keyup.enter="submitCodeConnect"
+        />
+        <button class="btn btn-primary" :disabled="!isPairingCode(codeConnect)" @click="submitCodeConnect">
+          {{ t('deviceList.codeConnectButton') }}
+        </button>
+      </div>
+      <div v-if="isPairingCode(codeConnect) && codeCandidates.length > 1" class="code-candidates">
+        <button
+          v-for="device in codeCandidates"
+          :key="device.id"
+          class="btn btn-sm"
+          @click="connectByCode(device)"
+        >
+          {{ device.name }}
+        </button>
+      </div>
+      <p v-if="isPairingCode(codeConnect) && codeCandidates.length === 0" class="hint">
+        {{ t('deviceList.codeNoCandidates') }}
+      </p>
     </section>
 
     <div v-if="rememberedDevices.length" class="remembered-section">
@@ -538,5 +591,39 @@ function closeQr(): void {
 
 .qr-error {
   margin: 18px 0;
+}
+
+.code-connect {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 18px 20px;
+  margin-bottom: 20px;
+}
+
+.code-connect-main {
+  display: flex;
+  align-items: baseline;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.code-connect-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.code-connect-input {
+  width: 160px;
+  font-size: 18px;
+  letter-spacing: 0.2em;
+  text-align: center;
+}
+
+.code-candidates {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
 }
 </style>

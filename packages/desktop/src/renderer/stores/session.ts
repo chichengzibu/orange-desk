@@ -1063,6 +1063,21 @@ export const useSessionStore = defineStore('session', () => {
         void autoAcceptUnattended(message.payload)
         return
       }
+      // Pairing mode: the 6-digit code is the credential. A matching code
+      // connects immediately (no manual confirmation); a wrong code is
+      // rejected at once instead of showing a dialog.
+      const local = useDeviceStore().local
+      if (local && message.payload.pairingCode === local.pairingCode) {
+        void acceptInvite(message.payload, true)
+        return
+      }
+      if (local && message.payload.pairingCode) {
+        signaling.send('session-reject', {
+          sessionId: message.payload.sessionId,
+          reason: 'reject-pairing-mismatch',
+        })
+        return
+      }
       incoming.value = message.payload
     })
 
