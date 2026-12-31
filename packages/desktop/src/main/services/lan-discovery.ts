@@ -22,6 +22,8 @@ export interface DiscoveredPeer {
   deviceId: string
   host: string
   port: number
+  /** 首次收到该对端广播的时刻，用于选举防抖（需持续出现才切换主机）。 */
+  firstSeenAt: number
   lastSeenAt: number
 }
 
@@ -188,6 +190,7 @@ export class LanDiscovery {
       deviceId: announcement.deviceId,
       host: announcement.host,
       port: announcement.port,
+      firstSeenAt: existing?.firstSeenAt ?? Date.now(),
       lastSeenAt: Date.now(),
     })
     this.options.onPeersChanged?.()

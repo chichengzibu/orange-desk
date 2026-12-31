@@ -21,6 +21,9 @@ function parsePort(value: string | undefined, fallback: number): number {
   return Number.isInteger(port) && port > 0 && port < 65536 ? port : fallback
 }
 
+/** 新出现的更小主机需持续广播满此时长才切换，避免 UDP 丢包导致反复降级停服、信令连接被掐断。 */
+const DEMOTE_CONFIRM_MS = 4_000
+
 /**
  * 内嵌信令：安装版无需单独部署信令服务。
  * 局域网内各实例通过 UDP 广播发现彼此，选举唯一主机运行信令服务，
@@ -36,6 +39,7 @@ export class EmbeddedSignaling {
   private lastBindAttemptAt = 0
   private evaluating = false
   private evaluateQueued = false
+  private demoteTimer: NodeJS.Timeout | null = null
   private status: EmbeddedSignalingStatus = {
     role: 'starting',
     url: null,
@@ -66,6 +70,8 @@ export class EmbeddedSignaling {
   }
 
   async dispose(): Promise<void> {
+    if (this.demoteTimer) clearTimeout(this.demoteTimer)
+    this.demoteTimer = null
     this.discovery.stop()
     await this.stopServer()
   }
@@ -113,6 +119,30 @@ export class EmbeddedSignaling {
         peers: peers.size,
         error: '',
       })
+      return
+    }
+    // 防抖：刚出现（尚未持续广播满确认时长）的更小主机先观察，不立即降级停服；
+    // 降级会终止本机信令服务并掐断渲染层连接，广播抖动时必须避免反复横跳。
+    if (this.status.hostDeviceId !== winner && Date.now() - peer.firstSeenAt < DEMOTE_CONFIRM_MS) {
+      if (!this.demoteTimer) {
+        this.demoteTimer = setTimeout(() => {
+          this.demoteTimer = null
+          void this.reevaluate()
+        }, DEMOTE_CONFIRM_MS)
+      }
+      // 尚未选出过主机时先乐观当主机，让本机连接立即建立；确认后若需降级再切换。
+      if (this.status.hostDeviceId === null) {
+        await this.ensureLocalServer()
+        const lan = pickLanAddress()
+        this.publish({
+          role: this.serverRunning ? 'host' : 'external',
+          url: `ws://127.0.0.1:${this.port}`,
+          lanUrl: lan ? `ws://${lan}:${this.port}` : null,
+          hostDeviceId: this.options.deviceId,
+          peers: peers.size,
+          error: '',
+        })
+      }
       return
     }
     await this.stopServer()

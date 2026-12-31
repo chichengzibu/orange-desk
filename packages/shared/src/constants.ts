@@ -13,8 +13,8 @@ export const SIGNALING_DISCOVERY_MAGIC = 'orangedesk-discovery-v1'
 /** 发现广播周期（毫秒）。 */
 export const SIGNALING_DISCOVERY_INTERVAL = 2_000
 
-/** 对端广播超过该时长未刷新即视为离线（毫秒）。 */
-export const SIGNALING_DISCOVERY_TTL = 6_000
+/** 对端广播超过该时长未刷新即视为离线（毫秒）；放宽以容忍广播丢包，避免选举反复横跳。 */
+export const SIGNALING_DISCOVERY_TTL = 10_000
 
 /** WebRTC 数据通道名称，双端必须使用同一标识。 */
 export const DATA_CHANNEL_LABEL = 'orangedesk-control'

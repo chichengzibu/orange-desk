@@ -92,6 +92,14 @@ const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
     await sleep(100)
   }
   record('发现实例互相看见', a.getPeers().has('dev-b') && b.getPeers().has('dev-a'))
+  // 持续广播时 firstSeenAt 保持首次时刻（选举防抖依据），lastSeenAt 持续刷新。
+  const firstSeen = a.getPeers().get('dev-b')?.firstSeenAt
+  await sleep(350)
+  const after = a.getPeers().get('dev-b')
+  record(
+    '对端 firstSeenAt 不被重复广播重置',
+    typeof firstSeen === 'number' && after?.firstSeenAt === firstSeen && (after?.lastSeenAt ?? 0) >= firstSeen,
+  )
   a.stop()
   b.stop()
 }
