@@ -27,6 +27,8 @@
     "pinia": "^2.3.0",
     "vue": "^3.5.13",
     "vue-router": "^4.5.0",
+    "bufferutil": "^4.0.8",
+    "utf-8-validate": "^6.0.4",
     "ws": "^8.18.0"
   },
   "devDependencies": {
