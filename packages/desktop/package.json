@@ -1,6 +1,6 @@
 {
   "name": "@orange-desk/desktop",
-  "version": "0.4.10",
+  "version": "0.4.11",
   "private": true,
   "description": "Orange Desk客户端",
   "author": {
@@ -13,10 +13,10 @@
   "scripts": {
     "dev": "electron-vite dev",
     "build": "electron-vite build",
-    "dist": "node ../../scripts/build-web.mjs && electron-vite build && electron-builder",
-    "dist:win": "node ../../scripts/build-web.mjs && electron-vite build && electron-builder --win",
-    "dist:mac": "node ../../scripts/build-web.mjs && electron-vite build && electron-builder --mac",
-    "dist:linux": "node ../../scripts/build-web.mjs && electron-vite build && electron-builder --linux",
+    "dist": "node ../../scripts/fetch-cloudflared.mjs && node ../../scripts/build-web.mjs && electron-vite build && electron-builder",
+    "dist:win": "node ../../scripts/fetch-cloudflared.mjs --platform win --arch x64 && node ../../scripts/build-web.mjs && electron-vite build && electron-builder --win",
+    "dist:mac": "node ../../scripts/fetch-cloudflared.mjs --platform darwin --arch arm64 && node ../../scripts/fetch-cloudflared.mjs --platform darwin --arch amd64 && node ../../scripts/build-web.mjs && electron-vite build && electron-builder --mac",
+    "dist:linux": "node ../../scripts/fetch-cloudflared.mjs --platform linux --arch x64 && node ../../scripts/build-web.mjs && electron-vite build && electron-builder --linux",
     "preview": "electron-vite preview",
     "typecheck": "vue-tsc --noEmit -p tsconfig.json"
   },

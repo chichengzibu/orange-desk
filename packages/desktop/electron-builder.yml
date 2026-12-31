@@ -20,6 +20,12 @@ extraResources:
     to: web-dist
     filter:
       - '**/*'
+  # 内置 cloudflared：打包前由 scripts/fetch-cloudflared.mjs 下载到 resources/cloudflared，
+  # 随安装包发布，用户无需联网下载隧道工具（Apache-2.0，附 LICENSE）。
+  - from: resources/cloudflared
+    to: cloudflared
+    filter:
+      - '**/*'
 
 # 无原生依赖，跳过自动 rebuild（robotjs 走内置 PowerShell 桥接，不参与打包）
 npmRebuild: false

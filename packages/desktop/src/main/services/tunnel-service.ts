@@ -57,6 +57,7 @@ export class TunnelService {
 
   constructor(
     private readonly binDir: string,
+    private readonly bundledDir: string | undefined,
     private readonly onStateChanged: (status: TunnelStatus) => void,
   ) {
     this.prefsPath = join(dirname(binDir), 'tunnel-prefs.json')
@@ -271,14 +272,30 @@ export class TunnelService {
     }
   }
 
+  private bundledBinaryPath(asset: { fileName: string }): string | null {
+    if (!this.bundledDir) return null
+    if (process.platform === 'darwin') {
+      const subdir = join(this.bundledDir, 'darwin-' + (process.arch === 'arm64' ? 'arm64' : 'amd64'))
+      const nested = join(subdir, asset.fileName)
+      return existsSync(nested) ? nested : join(this.bundledDir, asset.fileName)
+    }
+    return join(this.bundledDir, asset.fileName)
+  }
+
   private binaryReady(): boolean {
     const asset = binaryAsset()
-    return Boolean(asset && existsSync(join(this.binDir, asset.fileName)))
+    if (!asset) return false
+    const bundled = this.bundledBinaryPath(asset)
+    return Boolean((bundled && existsSync(bundled)) || existsSync(join(this.binDir, asset.fileName)))
   }
 
   private async ensureBinary(): Promise<string> {
     const asset = binaryAsset()
     if (!asset) throw new Error('One-click tunnel is not supported on ' + process.platform + ' yet')
+    // Prefer the binary shipped inside the installer; only download when the
+    // app was built without it (dev builds).
+    const bundled = this.bundledBinaryPath(asset)
+    if (bundled && existsSync(bundled) && (await this.binaryValid(bundled))) return bundled
     const target = join(this.binDir, asset.fileName)
     if (existsSync(target) && (await this.binaryValid(target))) return target
     // A previous interrupted download leaves a truncated file that looks

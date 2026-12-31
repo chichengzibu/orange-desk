@@ -19,6 +19,8 @@ coverage/
 # 构建产物与本地验收数据（不入库）
 release/
 release-*/
+packages/desktop/resources/cloudflared/*
+!packages/desktop/resources/cloudflared/.gitkeep
 .acceptance-downloads/
 display-snapshots/
 scripts/tmp/

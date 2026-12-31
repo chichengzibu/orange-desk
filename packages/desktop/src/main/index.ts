@@ -45,7 +45,14 @@ const identity = new DeviceIdentity({
 const injector = new InputInjector()
 const remoteFs = new RemoteFsService()
 const updater = new UpdateService()
-const tunnel = new TunnelService(join(userDataPath, 'bin'), (status) => {
+const tunnel = new TunnelService(
+  join(userDataPath, 'bin'),
+  // Packaged builds ship cloudflared via extraResources; dev builds use the
+  // same folder when scripts/fetch-cloudflared.mjs has run.
+  app.isPackaged
+    ? join(process.resourcesPath, 'cloudflared')
+    : join(app.getAppPath(), 'resources', 'cloudflared'),
+  (status) => {
   const win = getMainWindow()
   if (win && !win.isDestroyed()) win.webContents.send(IpcChannel.TunnelEvent, status)
 })

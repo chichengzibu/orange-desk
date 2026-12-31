@@ -147,6 +147,15 @@ const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
       tunnelScript.includes('http://localhost:$LocalPort') &&
       tunnelScript.includes('wss://'),
   )
+  const fetchScript = readFileSync('scripts/fetch-cloudflared.mjs', 'utf8')
+  const builderYml = readFileSync('packages/desktop/electron-builder.yml', 'utf8')
+  record(
+    '内置 cloudflared 打包就绪',
+    fetchScript.includes('resources/cloudflared') &&
+      fetchScript.includes('cloudflared') &&
+      builderYml.includes('resources/cloudflared') &&
+      builderYml.includes('to: cloudflared'),
+  )
   const settingsView = readFileSync('packages/desktop/src/renderer/views/SettingsView.vue', 'utf8')
   record('设置页含异地连接提示', settingsView.includes('settings.signalingRemoteHint'))
 }
