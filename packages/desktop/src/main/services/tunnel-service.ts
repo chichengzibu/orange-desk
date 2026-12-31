@@ -153,8 +153,27 @@ export class TunnelService {
     }
   }
 
-  /** Spawn a Quick Tunnel and resolve with its generated public URL. */
-  private runQuickTunnel(binary: string): Promise<string> {
+  /** Spawn a Quick Tunnel and resolve with its generated public URL.
+   *  Provisioning is rate-limited by Cloudflare (HTTP 429) when many quick
+   *  tunnels are created in a short window, so retry with backoff and
+   *  surface the last real error line instead of a generic exit message. */
+  private async runQuickTunnel(binary: string): Promise<string> {
+    let lastError = 'Quick Tunnel exited before producing a URL'
+    for (let attempt = 0; attempt < 3; attempt += 1) {
+      try {
+        return await this.spawnQuickTunnel(binary)
+      } catch (error: unknown) {
+        lastError = error instanceof Error ? error.message : String(error)
+        const rateLimited = /429|rate.?limit|too many/i.test(lastError)
+        if (!rateLimited || attempt === 2) throw new Error(lastError)
+        console.error('[tunnel] quick tunnel rate-limited, retrying in', (attempt + 1) * 10, 's')
+        await new Promise((resolve) => setTimeout(resolve, (attempt + 1) * 10_000))
+      }
+    }
+    throw new Error(lastError)
+  }
+
+  private spawnQuickTunnel(binary: string): Promise<string> {
     return new Promise<string>((resolve, reject) => {
       const child = spawn(binary, ['tunnel', '--url', LOCAL_SIGNALING, '--no-autoupdate'], {
         stdio: ['ignore', 'pipe', 'pipe'],
@@ -172,10 +191,10 @@ export class TunnelService {
       const onData = (chunk: Buffer): void => {
         buffer += chunk.toString()
         const match = buffer.match(/(https:\/\/[a-z0-9-]+\.trycloudflare\.com)/i)
-        if (match && !settled) {
+        if (match && match[1] && !settled) {
           settled = true
           clearTimeout(timer)
-          if (match[1]) resolve(match[1])
+          resolve(match[1])
         }
       }
       child.stdout?.on('data', onData)
@@ -185,7 +204,9 @@ export class TunnelService {
         if (!settled) {
           settled = true
           clearTimeout(timer)
-          reject(new Error('Quick Tunnel exited before producing a URL'))
+          const lines = buffer.split(/\r?\n/).map((line) => line.trim()).filter(Boolean)
+          const key = lines.filter((line) => /fail|error|429|rate.?limit/i.test(line))
+          reject(new Error((key.length ? key[key.length - 1] : lines[lines.length - 1]) || 'Quick Tunnel exited before producing a URL'))
         } else {
           this.publish({ ...this.state, phase: 'idle', url: '' })
         }
@@ -199,7 +220,6 @@ export class TunnelService {
       })
     })
   }
-
   private async startNamed(hostname: string): Promise<TunnelStatus> {
     const host = hostname.trim().toLowerCase()
     if (!/^[a-z0-9.-]+\.[a-z]{2,}$/.test(host)) {
@@ -266,25 +286,35 @@ export class TunnelService {
     if (existsSync(target)) { try { unlinkSync(target) } catch { /* ignore */ } }
     this.publish({ ...this.state, phase: 'downloading', error: '' })
     mkdirSync(this.binDir, { recursive: true })
-    const downloadTarget = asset.archive ? join(this.binDir, 'cloudflared.tgz') : target
-    await this.downloadFile(asset.url, downloadTarget)
-    if (asset.archive) {
-      await execFileAsync('tar', ['-xzf', downloadTarget, '-C', this.binDir])
-      try { unlinkSync(downloadTarget) } catch { /* ignore */ }
+    // One automatic re-download: a fresh file can transiently fail to run
+    // while the OS security scanner locks it, and a truncated transfer can
+    // slip past the HTTP layer. Retry once before surfacing an error.
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      const downloadTarget = asset.archive ? join(this.binDir, 'cloudflared.tgz') : target
+      await this.downloadFile(asset.url, downloadTarget)
+      if (asset.archive) {
+        await execFileAsync('tar', ['-xzf', downloadTarget, '-C', this.binDir])
+        try { unlinkSync(downloadTarget) } catch { /* ignore */ }
+      }
+      if (existsSync(target) && (await this.binaryValid(target))) return target
+      console.error('[tunnel] downloaded cloudflared failed validation, attempt', attempt + 1)
+      if (existsSync(target)) { try { unlinkSync(target) } catch { /* ignore */ } }
     }
-    if (!existsSync(target) || !(await this.binaryValid(target))) {
-      throw new Error('cloudflared download finished but the binary does not run; please retry')
-    }
-    return target
+    throw new Error('cloudflared download finished but the binary does not run; please retry')
   }
 
   private async binaryValid(path: string): Promise<boolean> {
-    try {
-      await execFileAsync(path, ['--version'], { timeout: 10_000 })
-      return true
-    } catch {
-      return false
+    // A just-downloaded executable can be momentarily locked by the OS
+    // security scanner; retry briefly instead of condemning a good file.
+    for (let attempt = 0; attempt < 3; attempt += 1) {
+      try {
+        await execFileAsync(path, ['--version'], { timeout: 10_000 })
+        return true
+      } catch {
+        if (attempt < 2) await new Promise((resolve) => setTimeout(resolve, 800))
+      }
     }
+    return false
   }
 
   /** Streamed download to a .tmp file, renamed only on success, so an
